@@ -595,7 +595,10 @@ public class TestULearningModule extends TestUBaseModule
 	public JSONObject offer(MediaArchive archive, String userid, String mode)
 	{
 		java.util.List<JSONObject> actions = java.util.List.of();
-		if (!"evaluation".equals(mode))
+		// Mission actions (start_session, book_evaluation...) only in free chat:
+		// inside a learn/improve/daily/evaluation session they offered to start
+		// another session mid-question (Diego, 2026-11-29).
+		if (!"evaluation".equals(mode) && !LearningEngine.isLearningMode(mode))
 		{
 			long started = System.currentTimeMillis();
 			actions = actionsFor(archive, userid);
