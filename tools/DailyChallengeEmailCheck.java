@@ -113,6 +113,55 @@ public class DailyChallengeEmailCheck
 		ok("fix badge: sure-wrong then right", TestULearningModule.fixedConfidentMistake(List.of(sureWrong, right))
 			&& !TestULearningModule.fixedConfidentMistake(List.of(right, sureWrong)) && !TestULearningModule.fixedConfidentMistake(List.of(unsureWrong, right)), "");
 
+		// ---- streakweek states: Wednesday 2026-09-23; Mon done, Tue nothing (missed), Wed 3/8 (partial), Sat 2/8 later (impossible, still partial)
+		java.time.LocalDate wed = java.time.LocalDate.parse("2026-09-23");
+		java.util.Map<java.time.LocalDate, int[]> prog = new java.util.HashMap<>();
+		prog.put(java.time.LocalDate.parse("2026-09-21"), new int[] {8, 8});
+		prog.put(wed, new int[] {3, 8});
+		String states = "";
+		for (Object o : TestULearningModule.weekStates(wed, Set.of(java.time.LocalDate.parse("2026-09-21")), prog))
+		{
+			states += ((JSONObject) o).get("state") + " ";
+		}
+		ok("week: done missed partial future future future future", states.equals("done missed partial future future future future "), states);
+		JSONObject wedRow = (JSONObject) TestULearningModule.weekStates(wed, Set.of(), prog).get(2);
+		ok("week row carries date and answered/total", "2026-09-23".equals(wedRow.get("date")) && wedRow.get("answered").equals(3) && wedRow.get("total").equals(8), wedRow);
+		states = "";
+		for (Object o : TestULearningModule.weekStates(java.time.LocalDate.parse("2026-09-27"), Set.of(), new java.util.HashMap<>()))
+		{
+			states += ((JSONObject) o).get("state") + " ";
+		}
+		ok("Sunday, nothing done: missed x5, rest, today", states.equals("missed missed missed missed missed rest today "), states);
+
+		// ---- calibration: mapping, per-day accuracy vs confidence, gap, k-anonymous median, option shares
+		ok("confidence 25/50/75/100, unknown null", TestULearningModule.confidencePercent("noidea") == 25 && TestULearningModule.confidencePercent("notsure") == 50
+			&& TestULearningModule.confidencePercent("mostlysure") == 75 && TestULearningModule.confidencePercent("confident") == 100
+			&& TestULearningModule.confidencePercent(null) == null && TestULearningModule.confidencePercent("x") == null, "");
+		List<Attempt> cal = new ArrayList<>();
+		String[][] rows = {{"2026-09-21T15:00:00Z", "confident", "true"}, {"2026-09-21T16:00:00Z", "confident", "false"}, {"2026-09-22T15:00:00Z", "notsure", "true"},
+			{"2026-09-22T16:00:00Z", null, "true"}, {"2026-09-22T04:00:00Z", "noidea", "false"}}; // last: Monday 23:00 in Lima
+		for (String[] r : rows)
+		{
+			Attempt x = new Attempt();
+			x.questionid = "q1"; x.at = Date.from(Instant.parse(r[0])); x.confidence = r[1]; x.correct = "true".equals(r[2]);
+			cal.add(x);
+		}
+		java.util.TreeMap<java.time.LocalDate, int[]> cd = TestULearningModule.calibDays(cal, q -> "q1".equals(q) ? "t" : null, LIMA, null).get("t");
+		String hist = TestULearningModule.calibHistory(cd).toJSONString();
+		ok("calibhistory per Lima day, unknown confidence left out",
+			hist.contains("\"date\":\"2026-09-21\"") && hist.contains("\"answers\":3") && hist.contains("\"accuracy\":33") && hist.contains("\"confidence\":75")
+			&& hist.contains("\"date\":\"2026-09-22\"") && hist.contains("\"answers\":1") && hist.contains("\"accuracy\":100") && hist.contains("\"confidence\":50"), hist);
+		ok("calibgap over the window: |(100+100+25+50)/4 - 50| = 19", TestULearningModule.calibGap(cd, java.time.LocalDate.parse("2026-09-01")) == 19,
+			TestULearningModule.calibGap(cd, java.time.LocalDate.parse("2026-09-01")));
+		ok("calibgap from 2026-09-22 only: |50-100| = 50; none after = null", TestULearningModule.calibGap(cd, java.time.LocalDate.parse("2026-09-22")) == 50
+			&& TestULearningModule.calibGap(cd, java.time.LocalDate.parse("2026-09-23")) == null, "");
+		ok("days between", TestULearningModule.daysBetween(cd, java.time.LocalDate.parse("2026-09-21"), java.time.LocalDate.parse("2026-09-21")) == 1
+			&& TestULearningModule.daysBetween(null, wed, wed) == 0, "");
+		ok("median odd/even, nulls ignored, under k = null", TestULearningModule.median(java.util.Arrays.asList(5, 1, 3, null, 4, 2), 5) == 3
+			&& TestULearningModule.median(java.util.Arrays.asList(1, 2, 3, 4, 10, 20), 5) == 4 && TestULearningModule.median(java.util.Arrays.asList(1, 2, 3, 4, null), 5) == null, "");
+		ok("option shares in option order", TestULearningModule.choiceShares(List.of("A", "B", "B", "D"), List.of("A", "B", "C", "D")).toJSONString().equals("[25,50,0,25]"),
+			TestULearningModule.choiceShares(List.of("A", "B", "B", "D"), List.of("A", "B", "C", "D")));
+
 		// ---- email: subject/body/closing per learner-local weekday, tutor, avatar and name from data, escaped, HTML only
 		String link = "https://x.test/site/learn/#/desafio?login=" + a;
 		String avatar = TestULearningModule.absoluteUrl("https://x.test/site/learn/", "/site/mediadb/testu/iris.png");

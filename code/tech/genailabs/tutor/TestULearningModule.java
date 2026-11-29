@@ -84,20 +84,18 @@ public class TestULearningModule extends TestUBaseModule
 		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
 		// Daily Challenge streak and badges: one dailychallengeset query over all history, attempts already loaded.
 		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
-		java.util.Map<java.time.LocalDate, int[]> done = finishedChallenges(engine, getMediaArchive(inReq), user.getId(), today.plusDays(1), null, learner.attempts);
+		java.time.LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
+		java.util.Map<java.time.LocalDate, int[]> progress = new java.util.HashMap<>();
+		java.util.Map<java.time.LocalDate, int[]> done = finishedChallenges(engine, getMediaArchive(inReq), user.getId(), today.plusDays(1), null, learner.attempts,
+			progress, monday);
 		int streak = challengeStats(done, today.plusDays(1))[0]; // today finished counts
 		if (streak == 0)
 		{
 			streak = challengeStats(done, today)[0];
 		}
 		resp.put("streak", streak);
-		JSONArray week = new JSONArray();
-		java.time.LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
-		for (int i = 0; i < 7; i++)
-		{
-			week.add(Boolean.valueOf(done.containsKey(monday.plusDays(i))));
-		}
-		resp.put("streakweek", week);
+		resp.put("streakweek", weekStates(today, done.keySet(), progress));
+		addHistories(getMediaArchive(inReq), content, learner, topics, user.getId(), zone, today);
 		int best = Math.max(streak, bestStreak(done));
 		Object[][] earned = {{"first", !done.isEmpty()}, {"streak3", best >= 3}, {"streak5", best >= 5}, {"subtopic", subtopic},
 			{"fix", fixedConfidentMistake(learner.attempts)}, {"passed", passed}};
@@ -425,7 +423,12 @@ public class TestULearningModule extends TestUBaseModule
 					retryengine.recordEvaluationAnswer(open, existing.get("entityquestion"), "true".equals(String.valueOf(existing.getValue("iscorrect"))));
 				}
 			}
-			reply(inReq, answerReply(existing, true, null));
+			JSONObject again = answerReply(existing, true, null);
+			if (!LearningEngine.EVALUATION.equals(existing.get("mode")))
+			{
+				putIfSet(again, "peerchoices", peerChoices(archive, archive.getData("entityquestion", existing.get("entityquestion")), user.getId()));
+			}
+			reply(inReq, again);
 			return;
 		}
 		LearningEngine engine = new LearningEngine(archive);
@@ -474,7 +477,20 @@ public class TestULearningModule extends TestUBaseModule
 			engine.recordUnlocks(r.content.topics.get(r.question.topicid), LearningEngine.withAttempt(r.learner, attempt));
 			notifyUser(user.getId(), "progress", null);
 		}
-		reply(inReq, answerReply(answer, false, r.question));
+		JSONObject out = answerReply(answer, false, r.question);
+		if (r.attempt == null)
+		{
+			putIfSet(out, "peerchoices", peerChoices(archive, question, user.getId())); // evaluation: no hint at the answer
+		}
+		reply(inReq, out);
+	}
+
+	private static void putIfSet(JSONObject inObj, String inKey, Object inValue)
+	{
+		if (inValue != null)
+		{
+			inObj.put(inKey, inValue);
+		}
 	}
 
 	/** Content + learner + profiles for the signed-in user, as state.json builds them (null user already failed the request).
@@ -3046,6 +3062,14 @@ public class TestULearningModule extends TestUBaseModule
 	protected java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
 			java.time.LocalDate inUntil, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts)
 	{
+		return finishedChallenges(engine, archive, inUserid, inUntil, inFrom, inAttempts, null, null);
+	}
+
+	/** As above; outProgress (when not null) also gets day -> {answered, total} for every set on or after inProgressFrom, finished or not. */
+	protected java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
+			java.time.LocalDate inUntil, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts,
+			java.util.Map<java.time.LocalDate, int[]> outProgress, java.time.LocalDate inProgressFrom)
+	{
 		java.util.Map<java.time.LocalDate, int[]> done = new java.util.HashMap<>();
 		HitTracker sets = archive.query("dailychallengeset").exact("user", inUserid).search();
 		java.util.List<LearningEngine.Attempt> attempts = inAttempts; // null = loaded on the first finished-looking set
@@ -3075,7 +3099,8 @@ public class TestULearningModule extends TestUBaseModule
 				attempts = engine.loadLearner(inUserid, null).attempts; // oldest first
 			}
 			Date created = org.openedit.util.DateStorageUtil.getStorageUtil().parseFromObject(set.getValue("datecreated"));
-			int correct = 0, total = 0;
+			boolean track = outProgress != null && !day.isBefore(inProgressFrom);
+			int correct = 0, total = 0, answered = 0;
 			for (Object it : (java.util.List) parsed)
 			{
 				String q = it instanceof java.util.Map ? String.valueOf(((java.util.Map) it).get("questionid")) : null;
@@ -3091,10 +3116,19 @@ public class TestULearningModule extends TestUBaseModule
 				if (first == null)
 				{
 					total = -1;
+					if (track)
+					{
+						continue;
+					}
 					break;
 				}
-				total++;
+				answered++;
+				total = total < 0 ? total : total + 1;
 				correct += first.correct ? 1 : 0;
+			}
+			if (track)
+			{
+				outProgress.put(day, new int[] {answered, ((java.util.List) parsed).size()});
 			}
 			if (total > 0)
 			{
@@ -3142,6 +3176,395 @@ public class TestULearningModule extends TestUBaseModule
 			}
 		}
 		return false;
+	}
+
+	/** Fewest OTHER people behind any peer figure (peers.json, peerchoices): under this, nothing is shown. */
+	static final int PEER_K = 5;
+	/** Points per topic in history / calibhistory. */
+	static final int HISTORY_POINTS = 12;
+
+	/**
+	 * Stated confidence on the 0-100 scale accuracy uses, read as the chance of being right on a 4-option question: noidea 25
+	 * (a guess), notsure 50, mostlysure 75, confident 100. null = unknown (legacy rows), left out of calibration. Pure.
+	 */
+	public static Integer confidencePercent(String inConfidence)
+	{
+		int i = inConfidence == null ? -1 : List.of("noidea", "notsure", "mostlysure", "confident").indexOf(inConfidence);
+		return i < 0 ? null : 25 * (i + 1);
+	}
+
+	/**
+	 * topic -> zone day -> {answers, correct, confidence sum} of the attempts with a known confidence (on or after inSince, null =
+	 * all) whose question inTopicOf maps to a topic (null = skip). Pure.
+	 */
+	public static java.util.Map<String, java.util.TreeMap<java.time.LocalDate, int[]>> calibDays(java.util.List<LearningEngine.Attempt> inAttempts,
+			java.util.function.Function<String, String> inTopicOf, ZoneId inZone, Date inSince)
+	{
+		java.util.Map<String, java.util.TreeMap<java.time.LocalDate, int[]>> out = new java.util.HashMap<>();
+		for (LearningEngine.Attempt a : inAttempts)
+		{
+			Integer conf = confidencePercent(a.confidence);
+			String topic = a.questionid == null ? null : inTopicOf.apply(a.questionid);
+			if (conf == null || topic == null || a.at == null || (inSince != null && a.at.before(inSince)))
+			{
+				continue;
+			}
+			int[] d = out.computeIfAbsent(topic, k -> new java.util.TreeMap<>()).computeIfAbsent(LearningEngine.challengeDate(a.at, inZone), k -> new int[3]);
+			d[0]++;
+			d[1] += a.correct ? 1 : 0;
+			d[2] += conf;
+		}
+		return out;
+	}
+
+	/** calibhistory: the last HISTORY_POINTS days of inDays, oldest first, [{date, answers, accuracy, confidence}] (percent, rounded). Pure. */
+	public static JSONArray calibHistory(java.util.TreeMap<java.time.LocalDate, int[]> inDays)
+	{
+		JSONArray out = new JSONArray();
+		if (inDays == null)
+		{
+			return out;
+		}
+		for (java.util.Map.Entry<java.time.LocalDate, int[]> e : inDays.entrySet())
+		{
+			int[] d = e.getValue();
+			JSONObject p = new JSONObject();
+			p.put("date", e.getKey().toString());
+			p.put("answers", d[0]);
+			p.put("accuracy", Math.round(100f * d[1] / d[0]));
+			p.put("confidence", Math.round((float) d[2] / d[0]));
+			out.add(p);
+		}
+		while (out.size() > HISTORY_POINTS)
+		{
+			out.remove(0);
+		}
+		return out;
+	}
+
+	/** |mean confidence - accuracy| (0-100, rounded) over the days of inDays on or after inFrom; null when there are none. Pure. */
+	public static Integer calibGap(java.util.TreeMap<java.time.LocalDate, int[]> inDays, java.time.LocalDate inFrom)
+	{
+		int n = 0, correct = 0, conf = 0;
+		for (int[] d : inDays == null ? java.util.List.<int[]>of() : inDays.tailMap(inFrom, true).values())
+		{
+			n += d[0]; correct += d[1]; conf += d[2];
+		}
+		return n == 0 ? null : Math.round(Math.abs((float) conf / n - 100f * correct / n));
+	}
+
+	/** Days of inDays from inFrom to inTo, both included. Pure. */
+	public static int daysBetween(java.util.TreeMap<java.time.LocalDate, int[]> inDays, java.time.LocalDate inFrom, java.time.LocalDate inTo)
+	{
+		return inDays == null ? 0 : inDays.subMap(inFrom, true, inTo, true).size();
+	}
+
+	/** Median of the non-null values, rounded half up; null under inMin values (k-anonymity: no figure from fewer people). Pure. */
+	public static Integer median(java.util.List<Integer> inValues, int inMin)
+	{
+		java.util.List<Integer> v = new java.util.ArrayList<>();
+		for (Integer i : inValues)
+		{
+			if (i != null)
+			{
+				v.add(i);
+			}
+		}
+		if (v.size() < Math.max(1, inMin))
+		{
+			return null;
+		}
+		java.util.Collections.sort(v);
+		int n = v.size();
+		return n % 2 == 1 ? v.get(n / 2) : Math.round((v.get(n / 2 - 1) + v.get(n / 2)) / 2f);
+	}
+
+	/**
+	 * streakweek: Mon..Sun of inToday's week, {date, state, answered, total}. state: done (challenge finished), partial (answered > 0,
+	 * not finished), today (nothing answered yet), future, rest (weekend, nothing answered), missed (past workday, nothing answered).
+	 * inProgress: day -> {answered, total} of that day's set (no set = 0/0). Pure.
+	 */
+	public static JSONArray weekStates(java.time.LocalDate inToday, Set<java.time.LocalDate> inDone, java.util.Map<java.time.LocalDate, int[]> inProgress)
+	{
+		JSONArray week = new JSONArray();
+		java.time.LocalDate monday = inToday.with(java.time.DayOfWeek.MONDAY);
+		for (int i = 0; i < 7; i++)
+		{
+			java.time.LocalDate d = monday.plusDays(i);
+			int[] p = inProgress.getOrDefault(d, new int[2]);
+			String state = inDone.contains(d) ? "done" : p[0] > 0 ? "partial" : d.equals(inToday) ? "today" : d.isAfter(inToday) ? "future"
+				: i >= 5 ? "rest" : "missed";
+			JSONObject o = new JSONObject();
+			o.put("date", d.toString()); o.put("state", state); o.put("answered", p[0]); o.put("total", p[1]);
+			week.add(o);
+		}
+		return week;
+	}
+
+	/** % per option (inLetters order) of inChoices (one letter per person), rounded. Pure. */
+	public static JSONArray choiceShares(java.util.Collection<String> inChoices, java.util.List<String> inLetters)
+	{
+		JSONArray out = new JSONArray();
+		for (String l : inLetters)
+		{
+			int n = 0;
+			for (String c : inChoices)
+			{
+				n += l.equals(c) ? 1 : 0;
+			}
+			out.add(Math.round(100f * n / inChoices.size()));
+		}
+		return out;
+	}
+
+	/** Topic of a question id in inContent (evaluation-reserved included), or null. */
+	static String topicOf(LearningEngine.Content inContent, String inQuestionid)
+	{
+		LearningEngine.Question q = inContent.questions.get(inQuestionid);
+		q = q == null ? inContent.reserved.get(inQuestionid) : q;
+		return q == null ? null : q.topicid;
+	}
+
+	/**
+	 * Each state.json topic gets history (tutormasteryday rows, one query for the user, last HISTORY_POINTS days; today's point is
+	 * the live masterypercent/band when the learner answered in the topic today, since the table lags up to one computemastery run)
+	 * and calibhistory (from the already-loaded attempts).
+	 */
+	protected void addHistories(MediaArchive archive, LearningEngine.Content content, LearningEngine.Learner learner, JSONArray topics, String inUserid,
+			ZoneId zone, java.time.LocalDate today)
+	{
+		java.util.Map<String, java.util.TreeMap<java.time.LocalDate, int[]>> calib = calibDays(learner.attempts, q -> topicOf(content, q), zone, null);
+		java.util.Map<String, java.util.TreeMap<java.time.LocalDate, JSONObject>> hist = new java.util.HashMap<>();
+		HitTracker rows = archive.query("tutormasteryday").exact("user", inUserid).search();
+		rows.enableBulkOperations();
+		for (Object o : rows)
+		{
+			Data r = (Data) o;
+			Date day = org.openedit.util.DateStorageUtil.getStorageUtil().parseFromObject(r.getValue("day"));
+			if (day == null || r.get("entitytopic") == null || r.get("level") == null)
+			{
+				continue;
+			}
+			hist.computeIfAbsent(r.get("entitytopic"), k -> new java.util.TreeMap<>())
+				.put(LearningEngine.challengeDate(day, zone), historyPoint(LearningEngine.challengeDate(day, zone), LearningEngine.intOr(r.get("masterypercent"), 0), r.get("level")));
+		}
+		for (Object o : topics)
+		{
+			JSONObject ts = (JSONObject) o;
+			String id = (String) ts.get("id");
+			java.util.TreeMap<java.time.LocalDate, JSONObject> h = hist.computeIfAbsent(id, k -> new java.util.TreeMap<>());
+			java.util.TreeMap<java.time.LocalDate, int[]> c = calib.get(id);
+			if (c != null && c.containsKey(today) && ts.get("band") != null)
+			{
+				h.put(today, historyPoint(today, ((Number) ts.get("masterypercent")).intValue(), (String) ts.get("band")));
+			}
+			JSONArray out = new JSONArray();
+			out.addAll(h.values());
+			while (out.size() > HISTORY_POINTS)
+			{
+				out.remove(0);
+			}
+			ts.put("history", out);
+			ts.put("calibhistory", calibHistory(c));
+		}
+	}
+
+	private static JSONObject historyPoint(java.time.LocalDate inDay, int inPercent, String inBand)
+	{
+		JSONObject p = new JSONObject();
+		p.put("date", inDay.toString()); p.put("masterypercent", inPercent); p.put("band", inBand);
+		return p;
+	}
+
+	/** Ids of inIds that count as people (TestUAnalyticsModule.countsAsPerson: no agent, disabled or internal account). One query. */
+	static Set<String> people(MediaArchive archive, java.util.Collection<String> inIds)
+	{
+		Set<String> out = new java.util.HashSet<>();
+		if (inIds.isEmpty())
+		{
+			return out;
+		}
+		for (Object o : archive.query("user").ids(inIds).search())
+		{
+			Data u = (Data) o;
+			if (TestUAnalyticsModule.countsAsPerson(u.getId(), u))
+			{
+				out.add(u.getId());
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * answer.json peerchoices: % per option (A..F present on the question) of OTHER people's first non-evaluation answer to it;
+	 * null under PEER_K people. ponytail: reads every answer to the question per submit; cache per question if that grows large.
+	 */
+	static JSONArray peerChoices(MediaArchive archive, Data question, String me)
+	{
+		if (question == null)
+		{
+			return null;
+		}
+		java.util.Map<String, Object[]> first = new java.util.HashMap<>(); // user -> {date, option}
+		HitTracker hits = archive.query("tutoranswer").exact("entityquestion", question.getId()).search();
+		hits.enableBulkOperations();
+		for (Object o : hits)
+		{
+			Data a = (Data) o;
+			String u = a.get("user");
+			if (u == null || u.equals(me) || LearningEngine.EVALUATION.equals(a.get("mode")) || a.get("selectedoption") == null)
+			{
+				continue;
+			}
+			Date d = org.openedit.util.DateStorageUtil.getStorageUtil().parseFromObject(a.getValue("datecreated"));
+			Object[] prev = first.get(u);
+			if (prev == null || (d != null && (prev[0] == null || d.before((Date) prev[0]))))
+			{
+				first.put(u, new Object[] {d, a.get("selectedoption")});
+			}
+		}
+		if (first.size() < PEER_K)
+		{
+			return null;
+		}
+		first.keySet().retainAll(people(archive, first.keySet()));
+		if (first.size() < PEER_K)
+		{
+			return null;
+		}
+		java.util.List<String> letters = new java.util.ArrayList<>();
+		for (String l : List.of("A", "B", "C", "D", "E", "F"))
+		{
+			String opt = question.get("option_" + l.toLowerCase());
+			if (opt != null && !opt.trim().isEmpty())
+			{
+				letters.add(l);
+			}
+		}
+		java.util.List<String> choices = new java.util.ArrayList<>();
+		for (Object[] v : first.values())
+		{
+			choices.add((String) v[1]);
+		}
+		return choiceShares(choices, letters);
+	}
+
+	/**
+	 * services/testu/learn/peers.json?topicid= -- the caller vs the median of the org's other learners in the topic. Catalog setting
+	 * testu_peercompare: off (default) | org. {enabled:false} when off or fewer than PEER_K other people have a mastery row in the
+	 * topic. Never any individual's values but the caller's. masterypercent/band: others from tutormastery (computemastery, up to
+	 * 15 min old), the caller live; daysthisweek (Mon..today, org zone) and calibgap (|confidence - accuracy|, last 30 days) from
+	 * tutoranswer on the topic's questions, one bounded query.
+	 */
+	public void peers(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		JSONObject off = new JSONObject();
+		off.put("ok", Boolean.TRUE);
+		off.put("enabled", Boolean.FALSE);
+		String scope = new LearningEngine(archive).setting("testu_peercompare");
+		if (!"org".equals(scope == null ? null : scope.trim()))
+		{
+			reply(inReq, off);
+			return;
+		}
+		Object[] loaded = load(inReq, user);
+		LearningEngine engine = (LearningEngine) loaded[0];
+		LearningEngine.Content content = (LearningEngine.Content) loaded[1];
+		LearningEngine.Learner learner = (LearningEngine.Learner) loaded[2];
+		String topicid = param(inReq, "topicid");
+		LearningEngine.Topic t = topicid == null ? null : content.topics.get(topicid);
+		if (t == null)
+		{
+			fail(inReq, 404, "unknown_topic");
+			return;
+		}
+		java.util.Map<String, Data> rows = new java.util.HashMap<>();
+		for (Object o : archive.query("tutormastery").exact("entitytopic", t.id).search())
+		{
+			Data r = (Data) o;
+			String u = r.get("user");
+			if (u != null && !u.equals(user.getId()) && (r.get("componentsection") == null || r.get("componentsection").isEmpty()))
+			{
+				rows.put(u, r);
+			}
+		}
+		if (rows.size() >= PEER_K)
+		{
+			rows.keySet().retainAll(people(archive, rows.keySet()));
+		}
+		if (rows.size() < PEER_K)
+		{
+			reply(inReq, off);
+			return;
+		}
+		ZoneId zone = (ZoneId) engine.orgZone()[0];
+		Date now = new Date();
+		java.time.LocalDate today = LearningEngine.challengeDate(now, zone), monday = today.with(java.time.DayOfWeek.MONDAY), from = today.minusDays(29);
+		Date since = Date.from(from.atStartOfDay(zone).toInstant());
+		Set<String> qids = new java.util.HashSet<>();
+		for (LearningEngine.Question q : t.questions)
+		{
+			qids.add(q.id);
+		}
+		for (LearningEngine.Question q : content.reserved.values())
+		{
+			if (t.id.equals(q.topicid))
+			{
+				qids.add(q.id);
+			}
+		}
+		java.util.Map<String, java.util.List<LearningEngine.Attempt>> byUser = new java.util.HashMap<>();
+		if (!qids.isEmpty())
+		{
+			HitTracker hits = archive.query("tutoranswer").orgroup("entityquestion", qids).after("datecreated", since).search();
+			hits.enableBulkOperations();
+			for (Object o : hits)
+			{
+				Data a = (Data) o;
+				if (rows.containsKey(a.get("user")))
+				{
+					byUser.computeIfAbsent(a.get("user"), k -> new java.util.ArrayList<>()).add(LearningEngine.attemptOf(a));
+				}
+			}
+		}
+		java.util.function.Function<String, String> inTopic = q -> qids.contains(q) ? t.id : null;
+		java.util.List<Integer> pct = new java.util.ArrayList<>(), band = new java.util.ArrayList<>(), days = new java.util.ArrayList<>(), gap = new java.util.ArrayList<>();
+		for (java.util.Map.Entry<String, Data> e : rows.entrySet())
+		{
+			pct.add(LearningEngine.intOr(e.getValue().get("masterypercent"), 0));
+			int b = LearningEngine.levelIndex(e.getValue().get("band"));
+			band.add(b < 0 ? null : b);
+			java.util.TreeMap<java.time.LocalDate, int[]> c = calibDays(byUser.getOrDefault(e.getKey(), java.util.List.of()), inTopic, zone, since).get(t.id);
+			days.add(daysBetween(c, monday, today));
+			gap.add(calibGap(c, from));
+		}
+		JSONObject ts = engine.topicState(t, learner);
+		java.util.TreeMap<java.time.LocalDate, int[]> mine = calibDays(learner.attempts, inTopic, zone, since).get(t.id);
+		JSONObject you = new JSONObject();
+		you.put("masterypercent", ts.get("masterypercent"));
+		you.put("band", ts.get("band"));
+		you.put("daysthisweek", daysBetween(mine, monday, today));
+		you.put("calibgap", calibGap(mine, from));
+		Integer mb = median(band, PEER_K);
+		JSONObject med = new JSONObject();
+		med.put("masterypercent", median(pct, PEER_K));
+		med.put("band", mb == null ? null : LearningEngine.LEVELS.get(mb));
+		med.put("daysthisweek", median(days, PEER_K));
+		med.put("calibgap", median(gap, PEER_K));
+		JSONObject resp = new JSONObject();
+		resp.put("ok", Boolean.TRUE);
+		resp.put("enabled", Boolean.TRUE);
+		resp.put("scope", "org");
+		resp.put("people", rows.size());
+		resp.put("you", you);
+		resp.put("median", med);
+		reply(inReq, resp);
 	}
 
 	/** The last Monday-Friday before inDay. Pure. */
