@@ -41,11 +41,18 @@ public class TestULearningModule extends TestUBaseModule
 		}
 		java.util.Map<String, JSONObject> unlocks = engine.subtopicStates(content, learner);
 		JSONArray topics = new JSONArray();
+		boolean subtopic = false, passed = false;
 		for (LearningEngine.Topic t : content.topics.values())
 		{
+			JSONObject ts = engine.topicState(t, learner, unlocks); // every topic: the badges look at all of them
+			passed |= Boolean.TRUE.equals(ts.get("meetsrequirement"));
+			for (Object so : (JSONArray) ts.get("sections"))
+			{
+				subtopic |= LearningEngine.levelIndex((String) ((JSONObject) so).get("band")) >= LearningEngine.levelIndex("competent");
+			}
 			if (topicid == null || topicid.equals(t.id))
 			{
-				topics.add(engine.topicState(t, learner, unlocks));
+				topics.add(ts);
 			}
 		}
 		JSONObject resp = new JSONObject();
@@ -73,6 +80,35 @@ public class TestULearningModule extends TestUBaseModule
 		certs.sort(java.util.Comparator.comparing((Object o) -> certRank(((JSONObject) o).get("status"))).thenComparing(o -> String.valueOf(((JSONObject) o).get("expiry"))));
 		resp.put("certifications", certs);
 		resp.put("stats", learnerStats(getMediaArchive(inReq), user.getId(), zone));
+		String display = engine.setting("testu_masterydisplay");
+		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
+		// Daily Challenge streak and badges: one dailychallengeset query over all history, attempts already loaded.
+		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
+		java.util.Map<java.time.LocalDate, int[]> done = finishedChallenges(engine, getMediaArchive(inReq), user.getId(), today.plusDays(1), null, learner.attempts);
+		int streak = challengeStats(done, today.plusDays(1))[0]; // today finished counts
+		if (streak == 0)
+		{
+			streak = challengeStats(done, today)[0];
+		}
+		resp.put("streak", streak);
+		JSONArray week = new JSONArray();
+		java.time.LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
+		for (int i = 0; i < 7; i++)
+		{
+			week.add(Boolean.valueOf(done.containsKey(monday.plusDays(i))));
+		}
+		resp.put("streakweek", week);
+		int best = Math.max(streak, bestStreak(done));
+		Object[][] earned = {{"first", !done.isEmpty()}, {"streak3", best >= 3}, {"streak5", best >= 5}, {"subtopic", subtopic},
+			{"fix", fixedConfidentMistake(learner.attempts)}, {"passed", passed}};
+		JSONArray badges = new JSONArray();
+		for (Object[] b : earned)
+		{
+			JSONObject row = new JSONObject();
+			row.put("id", b[0]); row.put("earned", b[1]);
+			badges.add(row);
+		}
+		resp.put("badges", badges);
 		resp.put("now", LearningEngine.iso(now));
 		reply(inReq, resp);
 	}
@@ -2997,6 +3033,16 @@ public class TestULearningModule extends TestUBaseModule
 	protected int[] recentChallenges(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
 			java.util.List<LearningEngine.Attempt> inAttempts)
 	{
+		return challengeStats(finishedChallenges(engine, archive, inUserid, inToday, inToday.minusDays(60), inAttempts), inToday);
+	}
+
+	/**
+	 * Finished Daily Challenges (day -> {correct, total}) on days before inUntil and not before inFrom (null = all history): one
+	 * dailychallengeset query; inAttempts (null = loaded on the first finished-looking set) are scanned per question.
+	 */
+	protected java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
+			java.time.LocalDate inUntil, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts)
+	{
 		java.util.Map<java.time.LocalDate, int[]> done = new java.util.HashMap<>();
 		HitTracker sets = archive.query("dailychallengeset").exact("user", inUserid).search();
 		java.util.List<LearningEngine.Attempt> attempts = inAttempts; // null = loaded on the first finished-looking set
@@ -3012,7 +3058,7 @@ public class TestULearningModule extends TestUBaseModule
 			{
 				continue;
 			}
-			if (!day.isBefore(inToday) || day.isBefore(inToday.minusDays(60)))
+			if (!day.isBefore(inUntil) || (inFrom != null && day.isBefore(inFrom)))
 			{
 				continue;
 			}
@@ -3052,7 +3098,47 @@ public class TestULearningModule extends TestUBaseModule
 				done.put(day, new int[] {correct, total});
 			}
 		}
-		return challengeStats(done, inToday);
+		return done;
+	}
+
+	/** Longest run of finished workdays in inDone (weekends neither count nor break it, as in challengeStats). Pure. */
+	public static int bestStreak(java.util.Map<java.time.LocalDate, int[]> inDone)
+	{
+		int best = 0, run = 0;
+		java.time.LocalDate prev = null;
+		for (java.time.LocalDate d : new java.util.TreeSet<>(inDone.keySet()))
+		{
+			if (d.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY)
+			{
+				continue;
+			}
+			run = prev != null && previousWorkday(d).equals(prev) ? run + 1 : 1;
+			best = Math.max(best, run);
+			prev = d;
+		}
+		return best;
+	}
+
+	/** True when some question was answered sure (LearningEngine.isSure) and wrong, then correct later. inAttempts oldest first. Pure. */
+	public static boolean fixedConfidentMistake(java.util.List<LearningEngine.Attempt> inAttempts)
+	{
+		Set<String> sureWrong = new java.util.HashSet<>();
+		for (LearningEngine.Attempt a : inAttempts)
+		{
+			if (a.questionid == null)
+			{
+				continue;
+			}
+			if (a.correct && sureWrong.contains(a.questionid))
+			{
+				return true;
+			}
+			if (!a.correct && LearningEngine.isSure(a))
+			{
+				sureWrong.add(a.questionid);
+			}
+		}
+		return false;
 	}
 
 	/** The last Monday-Friday before inDay. Pure. */

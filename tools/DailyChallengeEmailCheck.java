@@ -106,6 +106,12 @@ public class DailyChallengeEmailCheck
 		ok("Tuesday: Thu+Fri+Mon across the weekend = 3, Monday's 2 of 5",
 			java.util.Arrays.toString(TestULearningModule.challengeStats(done, java.time.LocalDate.parse("2026-09-22"))).equals("[3, 2, 5]"), "");
 		ok("Friday after a missed Thursday: no streak line", TestULearningModule.challengeStats(done, java.time.LocalDate.parse("2026-09-25"))[0] == 0, "");
+		ok("best streak = Thu+Fri+Mon across the weekend", TestULearningModule.bestStreak(done) == 3, TestULearningModule.bestStreak(done));
+		Attempt sureWrong = new Attempt(), right = new Attempt(), unsureWrong = new Attempt();
+		sureWrong.questionid = right.questionid = unsureWrong.questionid = "q1";
+		sureWrong.confidence = "confident"; unsureWrong.confidence = "notsure"; right.correct = true;
+		ok("fix badge: sure-wrong then right", TestULearningModule.fixedConfidentMistake(List.of(sureWrong, right))
+			&& !TestULearningModule.fixedConfidentMistake(List.of(right, sureWrong)) && !TestULearningModule.fixedConfidentMistake(List.of(unsureWrong, right)), "");
 
 		// ---- email: subject/body/closing per learner-local weekday, tutor, avatar and name from data, escaped, HTML only
 		String link = "https://x.test/site/learn/#/desafio?login=" + a;
