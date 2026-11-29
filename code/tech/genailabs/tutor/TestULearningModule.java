@@ -426,7 +426,7 @@ public class TestULearningModule extends TestUBaseModule
 			JSONObject again = answerReply(existing, true, null);
 			if (!LearningEngine.EVALUATION.equals(existing.get("mode")))
 			{
-				putIfSet(again, "peerchoices", peerChoices(archive, archive.getData("entityquestion", existing.get("entityquestion")), user.getId()));
+				putPeerChoices(archive, archive.getData("entityquestion", existing.get("entityquestion")), user.getId(), again);
 			}
 			reply(inReq, again);
 			return;
@@ -480,7 +480,7 @@ public class TestULearningModule extends TestUBaseModule
 		JSONObject out = answerReply(answer, false, r.question);
 		if (r.attempt == null)
 		{
-			putIfSet(out, "peerchoices", peerChoices(archive, question, user.getId())); // evaluation: no hint at the answer
+			putPeerChoices(archive, question, user.getId(), out); // evaluation: no hint at the answer
 		}
 		reply(inReq, out);
 	}
@@ -3399,7 +3399,19 @@ public class TestULearningModule extends TestUBaseModule
 	 * answer.json peerchoices: % per option (A..F present on the question) of OTHER people's first non-evaluation answer to it;
 	 * null under PEER_K people. ponytail: reads every answer to the question per submit; cache per question if that grows large.
 	 */
-	static JSONArray peerChoices(MediaArchive archive, Data question, String me)
+	/** answer.json: peerchoices plus peercount (how many colleagues are behind the shares, so the app can say "N colegas"). */
+	static void putPeerChoices(MediaArchive archive, Data question, String me, JSONObject out)
+	{
+		int[] people = new int[1];
+		JSONArray shares = peerChoices(archive, question, me, people);
+		if (shares != null)
+		{
+			out.put("peerchoices", shares);
+			out.put("peercount", people[0]);
+		}
+	}
+
+	static JSONArray peerChoices(MediaArchive archive, Data question, String me, int[] outPeople)
 	{
 		if (question == null)
 		{
@@ -3446,6 +3458,7 @@ public class TestULearningModule extends TestUBaseModule
 		{
 			choices.add((String) v[1]);
 		}
+		outPeople[0] = choices.size();
 		return choiceShares(choices, letters);
 	}
 
