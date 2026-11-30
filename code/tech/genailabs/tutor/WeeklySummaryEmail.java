@@ -318,7 +318,9 @@ public class WeeklySummaryEmail
 		{
 			w.days[i] = today.minusDays(6 - i).toString();
 		}
-		w.streak = module.recentChallenges(engine, archive, uid, LearningEngine.challengeDate(new Date(), orgzone), l.attempts)[0];
+		// The StreakCalc streak, today included when finished (Friday 18:00 is often after the day's challenge).
+		java.time.LocalDate orgtoday = LearningEngine.challengeDate(new Date(), orgzone);
+		w.streak = StreakCalc.compute(module.streakInput(engine, archive, uid, orgtoday, l.attempts, null)).streak;
 		Date weekStart = Date.from(today.minusDays(6).atStartOfDay(zone).toInstant());
 		LearningEngine.Learner before = learnerBefore(l, weekStart);
 		// Mastery per day for the forecast, the last Forecast.FIT days (built lazily, once).

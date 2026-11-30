@@ -2559,9 +2559,15 @@ public class TestULearningModule extends TestUBaseModule
 				continue;
 			}
 			java.time.ZoneId zone = zoneOf(userZone(archive, u.getId()), orgzone);
-			String key = emailDueKey(u.getId(), zone, now);
+			String key = emailDueKey(u.getId(), zone, now, false);
 			if (key == null || !mayReceive(on, only, email, rolePermissions(archive, u.getId(), rolePerms)) || sent.searchById(key) != null
 					|| engine.dailyChallengeDoneToday(u.getId()))
+			{
+				continue;
+			}
+			// Last, as it reads the learner's pauses and shifts: no email on the learner's own rest, pause or shift-rest day (org calendar).
+			// ponytail: a skip day is not recorded, so it is re-read on each run of the hour; fine at pilot scale.
+			if (isSkipDay(engine, archive, u.getId(), LearningEngine.challengeDate(new Date(), orgzone)))
 			{
 				continue;
 			}
@@ -2746,12 +2752,14 @@ public class TestULearningModule extends TestUBaseModule
 		}
 	}
 
-	/** inNow in inZone is a Monday-Friday EMAIL_HOUR: the send key <user>_<yyyyMMdd of that local day>; otherwise null. Pure. */
-	public static String emailDueKey(String inUserid, java.time.ZoneId inZone, java.time.Instant inNow)
+	/**
+	 * inNow in inZone is EMAIL_HOUR and not inSkipDay (the learner's org rest, pause or shift rest day: StreakCalc.skipKind != null):
+	 * the send key <user>_<yyyyMMdd of that local day>; otherwise null. Pure.
+	 */
+	public static String emailDueKey(String inUserid, java.time.ZoneId inZone, java.time.Instant inNow, boolean inSkipDay)
 	{
 		java.time.ZonedDateTime t = inNow.atZone(inZone);
-		java.time.DayOfWeek d = t.getDayOfWeek();
-		if (t.getHour() != EMAIL_HOUR || d == java.time.DayOfWeek.SATURDAY || d == java.time.DayOfWeek.SUNDAY)
+		if (t.getHour() != EMAIL_HOUR || inSkipDay)
 		{
 			return null;
 		}
@@ -3039,21 +3047,39 @@ public class TestULearningModule extends TestUBaseModule
 	}
 
 	/**
-	 * {streak, correct, total} of the learner's finished Daily Challenges before inToday (StreakCalc rules), from the stored
-	 * sets and Daily Challenge answers. A set is finished when each of its questions has a Daily Challenge answer since it was
-	 * built (LearningEngine.challengeItemDone); a question's first such answer is the one scored.
+	 * {streak, correct, total, daysago} of the learner's finished Daily Challenges before inToday (StreakCalc rules), from the stored
+	 * sets and Daily Challenge answers; daysago = how long ago the scored day was. A set is finished when each of its questions has a
+	 * Daily Challenge answer since it was built (LearningEngine.challengeItemDone); a question's first such answer is the one scored.
 	 */
 	protected int[] recentChallenges(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
 			java.util.List<LearningEngine.Attempt> inAttempts)
 	{
 		java.util.Map<java.time.LocalDate, int[]> scores = new java.util.HashMap<>();
-		StreakCalc.In in = streakInput(engine, archive, inUserid, inToday, inAttempts, scores);
-		in.done.remove(inToday); // the streak up to yesterday, as before
-		StreakCalc.Out o = StreakCalc.compute(in);
-		java.time.LocalDate last = in.done.stream().max(java.time.LocalDate::compareTo).orElse(null);
-		// ponytail: score = the last finished day before today; recentLine still words it as previousWorkday until Task 7
-		int[] score = o.streak == 0 || last == null ? null : scores.get(last);
-		return score == null ? new int[] {0, 0, 0} : new int[] {o.streak, score[0], score[1]};
+		return recentOf(streakInput(engine, archive, inUserid, inToday, inAttempts, scores), scores);
+	}
+
+	/**
+	 * The combination behind recentChallenges, pure: StreakCalc's streak up to yesterday (inIn.done loses today) with the score of
+	 * the last finished day, which may be any weekday (a Saturday for a shift worker). No streak = {0, 0, 0}; a streak whose day
+	 * has no stored score keeps the streak with correct = 0 (recentLine then leaves the score out).
+	 */
+	public static int[] recentOf(StreakCalc.In inIn, java.util.Map<java.time.LocalDate, int[]> inScores)
+	{
+		inIn.done.remove(inIn.today);
+		StreakCalc.Out o = StreakCalc.compute(inIn);
+		java.time.LocalDate last = inIn.done.stream().max(java.time.LocalDate::compareTo).orElse(null);
+		if (o.streak == 0 || last == null)
+		{
+			return new int[] {0, 0, 0};
+		}
+		int[] score = inScores.get(last);
+		return new int[] {o.streak, score == null ? 0 : score[0], score == null ? 0 : score[1], (int) java.time.temporal.ChronoUnit.DAYS.between(last, inIn.today)};
+	}
+
+	/** True when inToday (org-local) is a rest, pause or shift-rest day of the learner (StreakCalc.skipKind). */
+	protected boolean isSkipDay(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday)
+	{
+		return StreakCalc.skipKind(skipInput(engine, archive, inUserid, inToday), inToday) != null;
 	}
 
 	/**
@@ -3071,8 +3097,7 @@ public class TestULearningModule extends TestUBaseModule
 	protected StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
 			java.util.List<LearningEngine.Attempt> inAttempts, java.util.Map<java.time.LocalDate, int[]> outScores)
 	{
-		StreakCalc.In in = new StreakCalc.In();
-		in.today = inToday;
+		StreakCalc.In in = skipInput(engine, archive, inUserid, inToday);
 		java.util.Map<java.time.LocalDate, int[]> done = finishedChallenges(engine, archive, inUserid, inToday.plusDays(1), null, inAttempts,
 			in.progress, java.time.LocalDate.MIN);
 		in.done.addAll(done.keySet());
@@ -3080,6 +3105,14 @@ public class TestULearningModule extends TestUBaseModule
 		{
 			outScores.putAll(done);
 		}
+		return in;
+	}
+
+	/** streakInput without the answers: only what StreakCalc.skipKind reads (pauses, shifts, rest days, since) plus the protector settings. */
+	protected StreakCalc.In skipInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday)
+	{
+		StreakCalc.In in = new StreakCalc.In();
+		in.today = inToday;
 		in.pauses = loadPauses(archive, inUserid);
 		for (Object o : archive.query("learnershift").exact("user", inUserid).search())
 		{
@@ -4053,17 +4086,6 @@ public class TestULearningModule extends TestUBaseModule
 		reply(inReq, resp);
 	}
 
-	/** The last Monday-Friday before inDay. Pure. */
-	public static java.time.LocalDate previousWorkday(java.time.LocalDate inDay)
-	{
-		java.time.LocalDate d = inDay.minusDays(1);
-		while (d.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY)
-		{
-			d = d.minusDays(1);
-		}
-		return d;
-	}
-
 	// Per day, Monday..Friday then the weekend (Saturday/Sunday: the app's card only, no email goes out): preheader, title, mood
 	// sentence, "it's ready" sentence (email only; "" = none), closing. The email body = mood + ready; the Hoy card = title + mood,
 	// then the app's own question counts. Spanish copy: docs/copy/desafio-diario-minsur.es.md.
@@ -4102,7 +4124,7 @@ public class TestULearningModule extends TestUBaseModule
 	}
 
 	/**
-	 * The streak / last-score sentence for inRecent = {streak, correct, total} (recentChallenges) on inToday, or null when there is
+	 * The streak / last-score sentence for inRecent = {streak, correct, total[, daysago]} (recentChallenges) on inToday, or null when there is
 	 * no streak (then nothing is said, no number is made up). Pure.
 	 */
 	public static String recentLine(boolean inEnglish, java.time.LocalDate inToday, int[] inRecent)
@@ -4112,8 +4134,9 @@ public class TestULearningModule extends TestUBaseModule
 			return null;
 		}
 		java.util.Locale loc = inEnglish ? java.util.Locale.ENGLISH : new java.util.Locale("es");
-		java.time.LocalDate last = previousWorkday(inToday);
-		boolean yesterday = last.equals(inToday.minusDays(1));
+		int daysago = inRecent.length > 3 && inRecent[3] > 0 ? inRecent[3] : 1; // the day the score came from; 3-element arrays = yesterday
+		java.time.LocalDate last = inToday.minusDays(daysago);
+		boolean yesterday = daysago == 1;
 		String lastday = last.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, loc);
 		String when = inEnglish ? (yesterday ? "yesterday" : "on " + lastday) : (yesterday ? "ayer" : "el " + lastday);
 		String score = inRecent[1] > 0 ? (inEnglish ? "you got " + inRecent[1] + " of " + inRecent[2] + " right" : "acertaste " + inRecent[1] + " de " + inRecent[2]) : null;
@@ -4507,7 +4530,10 @@ public class TestULearningModule extends TestUBaseModule
 		out.put("eligible", mayReceive(archive.getCatalogSettingValue("testu_dailychallengeemail"), archive.getCatalogSettingValue("testu_dailychallengeemail_only"),
 				u.get("email"), rolePermissions(archive, u.getId(), new java.util.HashMap<>())));
 		out.put("sent", send);
-		out.put("due", emailDueKey(u.getId(), zoneOf(userZone(archive, u.getId()), (java.time.ZoneId) new LearningEngine(archive).orgZone()[0]), java.time.Instant.now()));
+		LearningEngine dueEngine = new LearningEngine(archive);
+		java.time.ZoneId dueOrg = (java.time.ZoneId) dueEngine.orgZone()[0];
+		out.put("due", emailDueKey(u.getId(), zoneOf(userZone(archive, u.getId()), dueOrg), java.time.Instant.now(),
+			isSkipDay(dueEngine, archive, u.getId(), LearningEngine.challengeDate(new Date(), dueOrg))));
 		reply(inReq, out);
 	}
 

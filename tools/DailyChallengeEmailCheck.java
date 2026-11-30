@@ -14,6 +14,7 @@ import tech.genailabs.tutor.LearningEngine.Learner;
 import tech.genailabs.tutor.LearningEngine.Question;
 import tech.genailabs.tutor.LearningEngine.Section;
 import tech.genailabs.tutor.LearningEngine.Topic;
+import tech.genailabs.tutor.StreakCalc;
 import tech.genailabs.tutor.TestUAnalyticsModule;
 import tech.genailabs.tutor.TestUAnalyticsModule.DoneRow;
 import tech.genailabs.tutor.TestULearningModule;
@@ -35,19 +36,21 @@ public class DailyChallengeEmailCheck
 	{
 		// ---- selection: Monday 2026-09-21 09:00 Lima = 14:00Z
 		Instant mon9Lima = Instant.parse("2026-09-21T14:00:00Z");
-		ok("Lima Monday 09:00 is due", "u_20260921".equals(TestULearningModule.emailDueKey("u", LIMA, mon9Lima)), TestULearningModule.emailDueKey("u", LIMA, mon9Lima));
-		ok("Lima Monday 09:59 is due", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-21T14:59:00Z")) != null, "");
-		ok("Lima Monday 08:59 is not", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-21T13:59:00Z")) == null, "");
-		ok("Lima Monday 10:00 is not", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-21T15:00:00Z")) == null, "");
-		ok("Lima Saturday 09:00 is not", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-19T14:00:00Z")) == null, "");
-		ok("Lima Sunday 09:00 is not", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-20T14:00:00Z")) == null, "");
-		ok("same instant is 16:00 in Madrid: not due", TestULearningModule.emailDueKey("u", MADRID, mon9Lima) == null, "");
-		ok("Madrid Monday 09:00 (07:00Z, summer time) is due", TestULearningModule.emailDueKey("u", MADRID, Instant.parse("2026-09-21T07:00:00Z")) != null, "");
-		ok("Santiago Friday 09:00 (12:00Z, summer time) is due", TestULearningModule.emailDueKey("u", ZoneId.of("America/Santiago"), Instant.parse("2026-10-02T12:00:00Z")) != null, "");
+		ok("Lima Monday 09:00 is due", "u_20260921".equals(TestULearningModule.emailDueKey("u", LIMA, mon9Lima, false)), TestULearningModule.emailDueKey("u", LIMA, mon9Lima, false));
+		ok("Lima Monday 09:59 is due", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-21T14:59:00Z"), false) != null, "");
+		ok("Lima Monday 08:59 is not", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-21T13:59:00Z"), false) == null, "");
+		ok("Lima Monday 10:00 is not", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-21T15:00:00Z"), false) == null, "");
+		ok("Lima Saturday 09:00 is due when it is not a skip day (empty rest-day setting)", "u_20260919".equals(TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-19T14:00:00Z"), false)), "");
+		ok("Lima Saturday 09:00 is not on a skip day", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-19T14:00:00Z"), true) == null, "");
+		ok("Lima Monday 09:00 is not on a skip day (pause, shift rest, custom rest day)", TestULearningModule.emailDueKey("u", LIMA, mon9Lima, true) == null, "");
+		ok("Lima Sunday 09:00 is not on a skip day", TestULearningModule.emailDueKey("u", LIMA, Instant.parse("2026-09-20T14:00:00Z"), true) == null, "");
+		ok("same instant is 16:00 in Madrid: not due", TestULearningModule.emailDueKey("u", MADRID, mon9Lima, false) == null, "");
+		ok("Madrid Monday 09:00 (07:00Z, summer time) is due", TestULearningModule.emailDueKey("u", MADRID, Instant.parse("2026-09-21T07:00:00Z"), false) != null, "");
+		ok("Santiago Friday 09:00 (12:00Z, summer time) is due", TestULearningModule.emailDueKey("u", ZoneId.of("America/Santiago"), Instant.parse("2026-10-02T12:00:00Z"), false) != null, "");
 		// Tokyo Monday 09:00 = Sunday 00:00Z: the key is the learner's local date, and it is a weekday there.
-		ok("Tokyo Monday 09:00 keyed by the local date", "u_20260921".equals(TestULearningModule.emailDueKey("u", TOKYO, Instant.parse("2026-09-21T00:00:00Z"))),
-			TestULearningModule.emailDueKey("u", TOKYO, Instant.parse("2026-09-21T00:00:00Z")));
-		ok("Tokyo Saturday 09:00 (Friday 00:00Z) is not", TestULearningModule.emailDueKey("u", TOKYO, Instant.parse("2026-09-19T00:00:00Z")) == null, "");
+		ok("Tokyo Monday 09:00 keyed by the local date", "u_20260921".equals(TestULearningModule.emailDueKey("u", TOKYO, Instant.parse("2026-09-21T00:00:00Z"), false)),
+			TestULearningModule.emailDueKey("u", TOKYO, Instant.parse("2026-09-21T00:00:00Z"), false));
+		ok("Tokyo Saturday 09:00 (Friday 00:00Z) is not on a skip day", TestULearningModule.emailDueKey("u", TOKYO, Instant.parse("2026-09-19T00:00:00Z"), true) == null, "");
 		ok("user zone wins", TestULearningModule.zoneOf("Europe/Madrid", LIMA).equals(MADRID), "");
 		ok("no user zone -> org", TestULearningModule.zoneOf(" ", LIMA).equals(LIMA) && TestULearningModule.zoneOf(null, LIMA).equals(LIMA), "");
 		ok("invalid user zone -> org", TestULearningModule.zoneOf("Mars/Olympus", LIMA).equals(LIMA), "");
@@ -59,7 +62,8 @@ public class DailyChallengeEmailCheck
 			int sends = 0;
 			for (Instant t = Instant.parse("2026-09-19T00:07:00Z"); t.isBefore(Instant.parse("2026-09-26T00:07:00Z")); t = t.plusSeconds(15 * 60))
 			{
-				String key = TestULearningModule.emailDueKey("u", z, t);
+				java.time.DayOfWeek dow = t.atZone(z).getDayOfWeek(); // the default rest days, as the job derives them from StreakCalc.skipKind
+				String key = TestULearningModule.emailDueKey("u", z, t, dow == java.time.DayOfWeek.SATURDAY || dow == java.time.DayOfWeek.SUNDAY);
 				if (key != null && store.add(key)) // dailyChallengeEmail: searchById(key) == null, then save the row, then send
 				{
 					sends++;
@@ -92,9 +96,36 @@ public class DailyChallengeEmailCheck
 		ok("allowlist excludes everyone else, switch on or off", !TestULearningModule.mayReceive("true", "b@x.pe", "a@x.pe", can) && !TestULearningModule.mayReceive(null, "b@x.pe", "a@x.pe", can), "");
 		ok("allowlist still needs the permission", !TestULearningModule.mayReceive(null, "a@x.pe", "a@x.pe", cannot), "");
 
-		// ---- previous workday (recentLine wording until Task 7)
 		java.time.LocalDate mon = java.time.LocalDate.parse("2026-09-21"), thu = java.time.LocalDate.parse("2026-09-24");
-		ok("previous workday of Monday is Friday", TestULearningModule.previousWorkday(mon).toString().equals("2026-09-18"), TestULearningModule.previousWorkday(mon));
+		// ---- recentChallenges combination (streak up to yesterday + the last finished day's score), pure
+		java.time.LocalDate fri = mon.minusDays(3), sat = mon.minusDays(2), sun = mon.minusDays(1);
+		java.util.Map<java.time.LocalDate, int[]> scores = new java.util.HashMap<>();
+		scores.put(fri, new int[] {4, 5});
+		scores.put(sat, new int[] {3, 6});
+		StreakCalc.In rin = new StreakCalc.In();
+		rin.today = mon;
+		rin.done.add(mon.minusDays(4)); rin.done.add(fri);
+		int[] rc = TestULearningModule.recentOf(rin, scores);
+		ok("recent: Thu+Fri done, weekend rest, Monday not yet -> streak 2, Friday's score, 3 days ago", java.util.Arrays.equals(rc, new int[] {2, 4, 5, 3}), java.util.Arrays.toString(rc));
+		rin.done.add(mon); // today finished: the streak is still counted up to yesterday
+		ok("recent ignores today's own finish", java.util.Arrays.equals(TestULearningModule.recentOf(rin, scores), new int[] {2, 4, 5, 3}), "");
+		StreakCalc.In shift = new StreakCalc.In(); // Minsur-style: only Sunday rests, a Saturday is a working day
+		shift.today = mon;
+		shift.orgRest = java.util.EnumSet.of(java.time.DayOfWeek.SUNDAY);
+		shift.done.add(sat);
+		rc = TestULearningModule.recentOf(shift, scores);
+		ok("recent: Saturday is the last done day, 2 days ago", java.util.Arrays.equals(rc, new int[] {1, 3, 6, 2}), java.util.Arrays.toString(rc));
+		ok("recent line names Saturday, not Friday", "El sábado acertaste 3 de 6 en tu Desafío. ¡Vamos por otro!".equals(TestULearningModule.recentLine(false, mon, rc)), TestULearningModule.recentLine(false, mon, rc));
+		ok("recent line, English, Saturday", "On Saturday you got 3 of 6 right in your challenge. Let’s go for another!".equals(TestULearningModule.recentLine(true, mon, rc)), TestULearningModule.recentLine(true, mon, rc));
+		StreakCalc.In nostreak = new StreakCalc.In();
+		nostreak.today = mon;
+		ok("recent: no finished day -> no streak", java.util.Arrays.equals(TestULearningModule.recentOf(nostreak, scores), new int[] {0, 0, 0}), "");
+		StreakCalc.In noscore = new StreakCalc.In();
+		noscore.today = mon;
+		noscore.done.add(sun);
+		noscore.orgRest = java.util.EnumSet.noneOf(java.time.DayOfWeek.class);
+		rc = TestULearningModule.recentOf(noscore, new java.util.HashMap<>());
+		ok("recent: a streak without a stored score keeps the streak", rc[0] == 1 && rc[1] == 0, java.util.Arrays.toString(rc));
 		// challengeStats / bestStreak / weekStates moved to StreakCalc (tools/StreakCalcCheck.java)
 		Attempt sureWrong = new Attempt(), right = new Attempt(), unsureWrong = new Attempt();
 		sureWrong.questionid = right.questionid = unsureWrong.questionid = "q1";
@@ -158,7 +189,7 @@ public class DailyChallengeEmailCheck
 		ok("Monday: back from the weekend", monEs[1].contains("fin de semana"), "");
 		ok("Friday: enjoy the weekend", TestULearningModule.emailContent(false, "Diego", "IRIS", avatar, link, mon.plusDays(4), null, null, null)[1].contains("disfrutar"), "");
 		ok("no data: no streak line, no numbers", !monEs[1].contains("seguidos") && !monEs[1].contains("acertaste"), "");
-		ok("Monday streak 3, Friday 4 of 5", monEs.length == 2 && TestULearningModule.emailContent(false, "Diego", "IRIS", avatar, link, mon, new int[] {3, 4, 5}, null, null)[1]
+		ok("Monday streak 3, Friday 4 of 5", monEs.length == 2 && TestULearningModule.emailContent(false, "Diego", "IRIS", avatar, link, mon, new int[] {3, 4, 5, 3}, null, null)[1]
 			.contains("Llevas 3 días seguidos completando tu Desafío y el viernes acertaste 4 de 5."), "");
 		ok("Thursday streak 1: yesterday", TestULearningModule.emailContent(false, "Diego", "IRIS", avatar, link, thu, new int[] {1, 4, 5}, null, null)[1].contains("Ayer acertaste 4 de 5 en tu Desafío."), "");
 		ok("0 right: no score, just done", TestULearningModule.emailContent(false, "Diego", "IRIS", avatar, link, thu, new int[] {1, 0, 5}, null, null)[1].contains("Ayer completaste tu Desafío.")
