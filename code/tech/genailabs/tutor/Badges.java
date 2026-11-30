@@ -86,6 +86,15 @@ public final class Badges
 		return out;
 	}
 
+	/**
+	 * Backfill only a learner who predates the feature: no stored rows and a first activity before testu_streak_since. A new learner
+	 * (first activity on/after since, or none yet) earns live, so their first badges celebrate.
+	 */
+	public static boolean isBackfill(boolean inStoredEmpty, LocalDate inFirstActivity, LocalDate inSince)
+	{
+		return inStoredEmpty && inFirstActivity != null && inSince != null && inFirstActivity.isBefore(inSince);
+	}
+
 	/** testu_badges_off: comma list of ids; blank = none. */
 	public static Set<String> parseOff(String inSetting)
 	{

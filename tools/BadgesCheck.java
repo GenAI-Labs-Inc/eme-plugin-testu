@@ -49,6 +49,14 @@ public class BadgesCheck
 		check("legacyEmpty", Badges.legacyBest(new HashSet<>()) == 0);
 		check("legacyOnlyWeekend", Badges.legacyBest(days("2026-11-28", "2026-11-29")) == 0);
 
+		LocalDate since = LocalDate.parse("2026-11-30");
+		check("backfillNewLearnerOnSince", !Badges.isBackfill(true, since, since));
+		check("backfillNewLearnerAfterSince", !Badges.isBackfill(true, LocalDate.parse("2026-12-02"), since));
+		check("backfillNoActivity", !Badges.isBackfill(true, null, since));
+		check("backfillOldLearner", Badges.isBackfill(true, LocalDate.parse("2026-11-10"), since));
+		check("backfillRowsPresent", !Badges.isBackfill(false, LocalDate.parse("2026-11-10"), since));
+		check("backfillNullSince", !Badges.isBackfill(true, LocalDate.parse("2026-11-10"), null));
+
 		if (failures > 0)
 		{
 			System.out.println(failures + " FAILED");

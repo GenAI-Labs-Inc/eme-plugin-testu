@@ -3150,8 +3150,8 @@ public class TestULearningModule extends TestUBaseModule
 
 	/**
 	 * Stored badges: load the learner's learnerbadge rows, create the ones earned now and missing (create-only, under WRITE_LOCK; a
-	 * documented read-write), and return Badges.view. A learner with no rows yet is backfilled: earnedNow plus streak5 when the OLD
-	 * workday rule gives a best of 5+, earnedat now, evidence {"backfill":true}, celebrated true (no celebration for old wins).
+	 * documented read-write), and return Badges.view. A learner with no rows yet who predates testu_streak_since is backfilled: earnedNow plus streak5 when the OLD
+	 * workday rule gives a best of 5+ (only when it predates testu_streak_since; a new learner earns live), earnedat now, evidence {"backfill":true}, celebrated true (no celebration for old wins).
 	 * testu_badges_off only hides in the view.
 	 */
 	protected JSONArray badgesFor(LearningEngine engine, MediaArchive archive, String inUserid, StreakCalc.In sin, StreakCalc.Out so,
@@ -3162,7 +3162,8 @@ public class TestULearningModule extends TestUBaseModule
 		{
 			badgeStored(stored, (Data) o);
 		}
-		boolean backfill = stored.isEmpty();
+		// ponytail: first activity = earliest finished Daily Challenge day; a learner with only answers and no finished challenge goes live
+		boolean backfill = Badges.isBackfill(stored.isEmpty(), sin.done.stream().min(java.time.LocalDate::compareTo).orElse(null), sin.since);
 		Set<String> now = Badges.earnedNow(so.best, !sin.done.isEmpty(), inSubtopic, inCompetent, inExpert, inFix, inPassed, inArea);
 		if (backfill && Badges.legacyBest(sin.done) >= 5)
 		{
