@@ -60,6 +60,7 @@
 - **Area output is counts and percentages only.** Never names, never an individual's value, and hidden under `PEER_K` (5) other active learners.
 
 ### Data rules
+- **Field id renames (ruling 2026-11-30, mapping clashes found in Task 2):** `streakprotector.day` → `protectday`; `areaweek.active` → `activelearners`, `areaweek.met` → `metlearners`; `streakpause.reason` → `pausereason`; `learnershift.pattern` → `shiftpattern`; `learnerbadge.badge` → `badgeid`. Stored field ids only; endpoint JSON keys are unchanged.
 - Day values are `yyyy-MM-dd` strings: `LearningEngine.ymd` / `parseYmd`, keyword `not_analyzed`.
 - Instants are `type="date"` written as `Date`.
 - Integers that may stay blank use `datatype="long"`.
