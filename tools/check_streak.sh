@@ -245,32 +245,32 @@ AREA_BEFORE = set(es_ids("areaweek", {"match_all": {}}))
 POLICY0 = {i: es_doc("streakpolicy", i) for i in es_ids("streakpolicy", {"match_all": {}})}
 
 # ---------------------------------------------------------------- setup
-users = must("users.json", call(admin, "GET", "/services/testu/personas/users.json"))["users"]
-existing = next((u for u in users if u["id"] == USER), None)
-if existing is None:
-    must("createuser", call(admin, "POST", "/services/testu/personas/createuser.json", form={"email": USER, "firstName": "Streak", "lastName": "Check", "role": "users"}))
-elif not existing["enabled"]:
-    usersave("enabled", "true")
-usersave("password", PASSWORD)
-put_row("jobrole", ROLE, {"name": ROLE_NAME})
-must("assign profile", call(admin, "POST", "/services/testu/personas/setprofiles.json", form={"user": USER, "primary": ROLE, "extras": "[]"}))
-wipe_user_rows()
-delete_rows("streakpolicy", list(POLICY0))
-for sid in SETTINGS:
-    setting(sid, None)
-set_tz()
-me = login(USER, PASSWORD)
-st0 = state()
-if not st0["topics"]:
-    raise SystemExit("the learner sees no topics: nothing to seed a Daily Challenge from")
-T = st0["topics"][0]["id"]
-LS = must("learn", nxt(mode="learn", topicid=T))["items"]
-QID, SEC = LS[0]["questionid"], LS[0]["sectionid"]
-QIDS = [i["questionid"] for i in LS]
-SEC_OF = {i["questionid"]: i["sectionid"] for i in LS}
-print(f"org zone {TZ[0]}, org today {today()}, topic {T}, {len(QIDS)} learn questions in the first session")
-
 try:
+    users = must("users.json", call(admin, "GET", "/services/testu/personas/users.json"))["users"]
+    existing = next((u for u in users if u["id"] == USER), None)
+    if existing is None:
+        must("createuser", call(admin, "POST", "/services/testu/personas/createuser.json", form={"email": USER, "firstName": "Streak", "lastName": "Check", "role": "users"}))
+    elif not existing["enabled"]:
+        usersave("enabled", "true")
+    usersave("password", PASSWORD)
+    put_row("jobrole", ROLE, {"name": ROLE_NAME})
+    must("assign profile", call(admin, "POST", "/services/testu/personas/setprofiles.json", form={"user": USER, "primary": ROLE, "extras": "[]"}))
+    wipe_user_rows()
+    delete_rows("streakpolicy", list(POLICY0))
+    for sid in SETTINGS:
+        setting(sid, None)
+    set_tz()
+    me = login(USER, PASSWORD)
+    st0 = state()
+    if not st0["topics"]:
+        raise SystemExit("the learner sees no topics: nothing to seed a Daily Challenge from")
+    T = st0["topics"][0]["id"]
+    LS = must("learn", nxt(mode="learn", topicid=T))["items"]
+    QID, SEC = LS[0]["questionid"], LS[0]["sectionid"]
+    QIDS = [i["questionid"] for i in LS]
+    SEC_OF = {i["questionid"]: i["sectionid"] for i in LS}
+    print(f"org zone {TZ[0]}, org today {today()}, topic {T}, {len(QIDS)} learn questions in the first session")
+
     # ------------------------------------------------------------ Task 1: session size + seconds, defaults
     print("== session size")
     reset()
@@ -580,26 +580,32 @@ try:
     ok("an override without both values deletes its row", r[0] == 200 and r[1].get("overrides") == [] and es_doc("streakpolicy", ROLE) is None, r)
     r = call(admin, "POST", PP, form={"restdays": ""})
     ok("restdays empty: GET reads back empty (no rest days)", r[0] == 200 and r[1].get("restdays") == "", r)
-    r = call(admin, "POST", PP, form={"restdays": "6,7"})
-    ok("restdays 6,7 saved sorted", r[0] == 200 and r[1].get("restdays") == "6,7", r)
+    r = call(admin, "POST", PP, form={"restdays": "7,6"})
+    ok("restdays 7,6 saved sorted as 6,7", r[0] == 200 and r[1].get("restdays") == "6,7", r)
     r = call(me, "GET", PP)
     ok("policy GET as the learner: 403", r[0] == 403, r)
     r = call(me, "POST", PP, form={"pausemaxdays": "5"})
     ok("policy POST as the learner: 403 and nothing changed", r[0] == 403 and call(admin, "GET", PP)[1].get("pausemaxdays") == 20, r)
 finally:
-    wipe_user_rows()
-    delete_rows("areaweek", es_ids("areaweek", {"term": {"area": ROLE}}))
-    delete_rows("areaweek", [i for i in es_ids("areaweek", {"match_all": {}}) if i not in AREA_BEFORE])
-    delete_rows("streakpolicy", es_ids("streakpolicy", {"match_all": {}}))
+    # every step on its own: one failure must not skip the restore of the rest
+    def safe(fn, *a):
+        try:
+            fn(*a)
+        except BaseException as e:
+            print(f"cleanup step failed: {getattr(fn, '__name__', fn)}: {str(e)[:200]}")
+
+    safe(wipe_user_rows)
+    safe(lambda: delete_rows("areaweek", es_ids("areaweek", {"term": {"area": ROLE}})))
+    safe(lambda: delete_rows("areaweek", [i for i in es_ids("areaweek", {"match_all": {}}) if i not in AREA_BEFORE]))
+    safe(lambda: delete_rows("streakpolicy", es_ids("streakpolicy", {"match_all": {}})))
     for i, src in POLICY0.items():
-        put_row("streakpolicy", i, {k: v for k, v in src.items() if k != "id"})
-    restore_settings()
-    usersave("jobrole", "")
-    usersave("primaryjobrole", "")
-    delete_rows("jobrole", [ROLE])
-    call(admin, "POST", "/services/testu/personas/disableuser.json", form={"userid": USER})
-    left = sum(len(es_ids(tb, {"term": {"user": USER}})) for tb in USER_TABLES) + len(es_ids("areaweek", {"term": {"area": ROLE}}))
-    print(f"cleanup: {left} test rows left, settings restored, test user disabled")
+        safe(lambda i=i, src=src: put_row("streakpolicy", i, {k: v for k, v in src.items() if k != "id"}))
+    safe(restore_settings)
+    safe(usersave, "jobrole", "")
+    safe(usersave, "primaryjobrole", "")
+    safe(delete_rows, "jobrole", [ROLE])
+    safe(lambda: call(admin, "POST", "/services/testu/personas/disableuser.json", form={"userid": USER}))
+    safe(lambda: print(f"cleanup: {sum(len(es_ids(tb, {'term': {'user': USER}})) for tb in USER_TABLES) + len(es_ids('areaweek', {'term': {'area': ROLE}}))} test rows left, settings restored, test user disabled"))
 
 print("PASS" if not FAILS else f"FAIL ({len(FAILS)}): " + "; ".join(FAILS))
 sys.exit(1 if FAILS else 0)

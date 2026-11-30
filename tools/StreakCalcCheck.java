@@ -47,6 +47,7 @@ public class StreakCalcCheck
 		check("emptyRestDays", in.orgRest.isEmpty() && o.streak == 1 && "missed".equals(o.states.get(d("2026-11-21"))) && "missed".equals(o.states.get(d("2026-11-22"))));
 		check("parseRestDays", StreakCalc.parseRestDays("6,7").equals(WEEKEND) && StreakCalc.parseRestDays(null).equals(WEEKEND)
 			&& StreakCalc.parseRestDays(" 1 , x, 9").equals(EnumSet.of(DayOfWeek.MONDAY)));
+		check("parseRestDays 0 = no rest days (the sentinel streakPolicy.json saves for an empty list)", StreakCalc.parseRestDays("0").isEmpty());
 
 		in = in("2026-11-13", "2026-11-23", "2026-11-24", "2026-11-25");
 		in.orgRest = WEEKEND;
