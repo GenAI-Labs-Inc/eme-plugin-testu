@@ -3487,22 +3487,240 @@ public class TestULearningModule extends TestUBaseModule
 		reply(inReq, resp == null ? new JSONObject() : resp);
 	}
 
-	/** {maxdays, yeardays} for a learner: the org (streakpolicy row org, else testu_pause_maxdays / _yeardays) and their jobroles' rows. */
+	/**
+	 * streakpolicy.json (canManageProgression, else 403). GET -> {ok, restdays, pausemaxdays, pauseyeardays, areacompare, areagoal,
+	 * overrides:[{jobrole, name, pausemaxdays, pauseyeardays}], canmanage}. POST takes the same fields, each optional (absent = kept):
+	 * restdays (comma ISO 1-7 or empty), areacompare (true|false) and areagoal (0-100) are catalog settings; pausemaxdays (1-60) and
+	 * pauseyeardays (0-365) are the org's streakpolicy row "org" -- the row pauseLimits prefers over testu_pause_maxdays / _yeardays,
+	 * so what is saved here is what the pause code reads; overrides is a JSON array of {jobrole, pausemaxdays, pauseyeardays}, one
+	 * without both values deletes that jobrole's row (jobroles not listed are kept). Invalid -> 400 {error: bad_<field>}, nothing saved.
+	 */
+	public void streakPolicy(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		if (!canManageProgression(inReq))
+		{
+			fail(inReq, 403, "forbidden");
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		LearningEngine engine = new LearningEngine(archive);
+		if (inReq.getRequest() != null && "POST".equalsIgnoreCase(inReq.getRequest().getMethod()))
+		{
+			String restdays = inReq.getRequestParameter("restdays");
+			String areacompare = param(inReq, "areacompare");
+			Integer areagoal = param(inReq, "areagoal") == null ? null : strictInt(param(inReq, "areagoal"), 0, 100);
+			Integer pausemax = param(inReq, "pausemaxdays") == null ? null : strictInt(param(inReq, "pausemaxdays"), 1, 60);
+			Integer pauseyear = param(inReq, "pauseyeardays") == null ? null : strictInt(param(inReq, "pauseyeardays"), 0, 365);
+			String bad = null;
+			String restSaved = null;
+			if (restdays != null)
+			{
+				java.util.TreeSet<Integer> days = new java.util.TreeSet<>();
+				for (String t : restdays.trim().isEmpty() ? new String[0] : restdays.split(",", -1))
+				{
+					Integer n = strictInt(t.trim(), 1, 7);
+					if (n == null)
+					{
+						bad = "bad_restdays";
+						break;
+					}
+					days.add(n);
+				}
+				// ponytail: an empty list is saved as "0" -- a blank value reads back as no setting (= the default 6,7); parseRestDays ignores 0
+				restSaved = days.isEmpty() ? "0" : days.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+			}
+			if (bad == null && areacompare != null && !"true".equals(areacompare) && !"false".equals(areacompare))
+			{
+				bad = "bad_areacompare";
+			}
+			if (bad == null && param(inReq, "areagoal") != null && areagoal == null)
+			{
+				bad = "bad_areagoal";
+			}
+			if (bad == null && param(inReq, "pausemaxdays") != null && pausemax == null)
+			{
+				bad = "bad_pausemaxdays";
+			}
+			if (bad == null && param(inReq, "pauseyeardays") != null && pauseyear == null)
+			{
+				bad = "bad_pauseyeardays";
+			}
+			java.util.Map<String, int[]> overrides = new java.util.LinkedHashMap<>(); // jobrole -> {max, year}; null = delete the row
+			String ov = param(inReq, "overrides");
+			if (bad == null && ov != null)
+			{
+				Object parsed = org.json.simple.JSONValue.parse(ov);
+				if (!(parsed instanceof JSONArray))
+				{
+					bad = "bad_overrides";
+				}
+				else
+				{
+					for (Object o : (JSONArray) parsed)
+					{
+						Object role = o instanceof JSONObject ? ((JSONObject) o).get("jobrole") : null;
+						if (role == null || "org".equals(String.valueOf(role)) || archive.getData("jobrole", String.valueOf(role)) == null)
+						{
+							bad = "bad_overrides";
+							break;
+						}
+						Object m = ((JSONObject) o).get("pausemaxdays");
+						Object y = ((JSONObject) o).get("pauseyeardays");
+						boolean noM = m == null || String.valueOf(m).trim().isEmpty();
+						boolean noY = y == null || String.valueOf(y).trim().isEmpty();
+						if (noM || noY)
+						{
+							overrides.put(String.valueOf(role), null);
+							continue;
+						}
+						Integer mi = strictInt(String.valueOf(m).trim(), 1, 60);
+						Integer yi = strictInt(String.valueOf(y).trim(), 0, 365);
+						if (mi == null || yi == null)
+						{
+							bad = mi == null ? "bad_pausemaxdays" : "bad_pauseyeardays";
+							break;
+						}
+						overrides.put(String.valueOf(role), new int[] {mi, yi});
+					}
+				}
+			}
+			if (bad != null)
+			{
+				fail(inReq, 400, bad);
+				return;
+			}
+			JSONObject before = streakPolicyJson(engine, archive);
+			Searcher policy = archive.getSearcher("streakpolicy");
+			synchronized (LearningEngine.WRITE_LOCK)
+			{
+				if (restSaved != null)
+				{
+					archive.setCatalogSettingValue("testu_restdays", restSaved);
+				}
+				if (areacompare != null)
+				{
+					archive.setCatalogSettingValue("testu_areacompare", areacompare);
+				}
+				if (areagoal != null)
+				{
+					archive.setCatalogSettingValue("testu_area_goal", String.valueOf(areagoal));
+				}
+				if (pausemax != null || pauseyear != null)
+				{
+					int[] cur = orgPauseLimits(engine, (Data) policy.searchById("org"));
+					Data d = (Data) policy.searchById("org");
+					if (d == null)
+					{
+						d = policy.createNewData();
+						d.setId("org");
+					}
+					d.setValue("pausemaxdays", String.valueOf(pausemax != null ? pausemax : cur[0]));
+					d.setValue("pauseyeardays", String.valueOf(pauseyear != null ? pauseyear : cur[1]));
+					policy.saveData(d, null);
+				}
+				for (java.util.Map.Entry<String, int[]> e : overrides.entrySet())
+				{
+					Data d = (Data) policy.searchById(e.getKey());
+					if (e.getValue() == null)
+					{
+						if (d != null)
+						{
+							policy.delete(d, null);
+						}
+						continue;
+					}
+					if (d == null)
+					{
+						d = policy.createNewData();
+						d.setId(e.getKey());
+					}
+					d.setValue("pausemaxdays", String.valueOf(e.getValue()[0]));
+					d.setValue("pauseyeardays", String.valueOf(e.getValue()[1]));
+					policy.saveData(d, null);
+				}
+			}
+			JSONObject after = streakPolicyJson(engine, archive);
+			audit(inReq, archive, "streakpolicy.change", "streakpolicy", "org", before, after);
+		}
+		JSONObject resp = streakPolicyJson(engine, archive);
+		resp.put("ok", Boolean.TRUE);
+		resp.put("canmanage", Boolean.TRUE);
+		reply(inReq, resp);
+	}
+
+	private JSONObject streakPolicyJson(LearningEngine engine, MediaArchive archive)
+	{
+		JSONObject j = new JSONObject();
+		j.put("restdays", StreakCalc.parseRestDays(engine.setting("testu_restdays")).stream().map(d -> d.getValue()).sorted()
+			.map(String::valueOf).collect(java.util.stream.Collectors.joining(",")));
+		java.util.Map<String, Data> rows = new java.util.TreeMap<>();
+		for (Object o : archive.query("streakpolicy").all().search())
+		{
+			rows.put(((Data) o).getId(), (Data) o);
+		}
+		int[] org = orgPauseLimits(engine, rows.remove("org"));
+		j.put("pausemaxdays", org[0]);
+		j.put("pauseyeardays", org[1]);
+		j.put("areacompare", AreaMetric.on(engine));
+		j.put("areagoal", AreaMetric.goal(engine));
+		JSONArray list = new JSONArray();
+		for (Data r : rows.values())
+		{
+			Data role = archive.getData("jobrole", r.getId());
+			JSONObject o = new JSONObject();
+			o.put("jobrole", r.getId());
+			o.put("name", role == null ? r.getId() : role.getName());
+			o.put("pausemaxdays", LearningEngine.intOrNull(r.get("pausemaxdays")));
+			o.put("pauseyeardays", LearningEngine.intOrNull(r.get("pauseyeardays")));
+			list.add(o);
+		}
+		j.put("overrides", list);
+		return j;
+	}
+
+	/** inValue as an integer in inLo..inHi, else null (no rounding of "1.5", no junk). */
+	private static Integer strictInt(String inValue, int inLo, int inHi)
+	{
+		try
+		{
+			int n = Integer.parseInt(inValue.trim());
+			return n < inLo || n > inHi ? null : n;
+		}
+		catch (NumberFormatException e)
+		{
+			return null;
+		}
+	}
+
+	/** {maxdays, yeardays} of the org: the streakpolicy row org (what streakPolicy.json saves), else testu_pause_maxdays / _yeardays. */
+	private static int[] orgPauseLimits(LearningEngine engine, Data inOrgRow)
+	{
+		int max = LearningEngine.sizeSetting(engine.setting("testu_pause_maxdays"), 14, 1, 366);
+		int year = LearningEngine.sizeSetting(engine.setting("testu_pause_yeardays"), 30, 0, 366);
+		if (inOrgRow != null)
+		{
+			max = LearningEngine.intOr(inOrgRow.get("pausemaxdays"), max);
+			year = LearningEngine.intOr(inOrgRow.get("pauseyeardays"), year);
+		}
+		return new int[] {max, year};
+	}
+
+	/** {maxdays, yeardays} for a learner: the org (orgPauseLimits) and their jobroles' rows. */
 	protected int[] pauseLimits(LearningEngine engine, MediaArchive archive, java.util.Collection<String> inJobroles)
 	{
-		int orgMax = LearningEngine.sizeSetting(engine.setting("testu_pause_maxdays"), 14, 1, 366);
-		int orgYear = LearningEngine.sizeSetting(engine.setting("testu_pause_yeardays"), 30, 0, 366);
 		java.util.Map<String, Data> rows = new java.util.HashMap<>();
 		for (Object o : archive.query("streakpolicy").all().search())
 		{
 			rows.put(((Data) o).getId(), (Data) o);
 		}
-		Data org = rows.remove("org");
-		if (org != null)
-		{
-			orgMax = LearningEngine.intOr(org.get("pausemaxdays"), orgMax);
-			orgYear = LearningEngine.intOr(org.get("pauseyeardays"), orgYear);
-		}
+		int[] orgLimits = orgPauseLimits(engine, rows.remove("org"));
+		int orgMax = orgLimits[0];
+		int orgYear = orgLimits[1];
 		java.util.Map<String, int[]> policy = new java.util.HashMap<>();
 		for (Data r : rows.values()) // a blank value = the org's
 		{
