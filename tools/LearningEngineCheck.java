@@ -164,6 +164,7 @@ public class LearningEngineCheck
 		evaluationChecks();
 		certificationChecks();
 		targetChecks();
+		catchupChecks();
 
 		System.out.println(failures == 0 ? "ok: LearningEngineCheck all passed" : "FAIL: " + failures + " LearningEngineCheck assertion(s)");
 		System.exit(failures == 0 ? 0 : 1);
@@ -1582,6 +1583,48 @@ public class LearningEngineCheck
 	}
 
 	// ---- learnertarget (mission agent, 2026-10-05): withindays merge
+	/** Puesta al dia: reinforcement only, n = clamp(min + ceil(days/2), 1, 15), inputs.catchup; a one-question set carries no new question. */
+	static void catchupChecks()
+	{
+		Content c = content();
+		List<Attempt> at = new ArrayList<>();
+		for (int t = 1; t <= 2; t++)
+		{
+			for (int i = 1; i <= 9; i++)
+			{
+				at.add(attempt("t" + t + "q" + i, "learn", i % 3 != 0, i % 3 == 0 ? "sure" : "notsure", 0, 300 + i));
+			}
+		}
+		Learner l = learner(at);
+		Map<String, Boolean> req = new HashMap<>();
+		req.put("t1", true);
+		req.put("t2", true);
+		JSONObject d7 = LearningEngine.buildDailyChallenge(c, l, NOW, req, false, 1, 15, null, 7, 5);
+		ok("catchupNoNew: no new item, inputs.catchup.daysaway 7, size <= 5", noNew(d7) && items(d7).size() <= 5 && !items(d7).isEmpty()
+			&& ((Number) ((JSONObject) ((JSONObject) d7.get("inputs")).get("catchup")).get("daysaway")).intValue() == 7, d7);
+		ok("catchupNoNew: exactly 1 + ceil(7/2) = 5 items", items(d7).size() == 5, items(d7).size());
+		JSONObject d60 = LearningEngine.buildDailyChallenge(c, l, NOW, req, false, 1, 15, null, 60, 5);
+		ok("catchupCap: daysAway 60 -> size <= 15, no new", items(d60).size() <= 15 && noNew(d60), items(d60).size());
+		JSONObject d4 = LearningEngine.buildDailyChallenge(c, l, NOW, req, false, 1, 15, null, 4, 5);
+		ok("noCatchupBelowMin: daysAway 4 -> no catchup key", !((JSONObject) d4.get("inputs")).containsKey("catchup"), d4.get("inputs"));
+		JSONObject one = LearningEngine.buildDailyChallenge(c, l, NOW, req, false, 1, 1, null);
+		ok("oneQuestionNoNew: min = max = 1 with reinforcement -> not new", items(one).size() == 1 && noNew(one), one);
+		JSONObject cold = LearningEngine.buildDailyChallenge(c, learner(), NOW, req, false, 1, 15, null, 7, 5);
+		ok("catchup with no reinforcement falls back to a normal set", !items(cold).isEmpty() && !((JSONObject) cold.get("inputs")).containsKey("catchup"), cold);
+	}
+
+	static boolean noNew(JSONObject dc)
+	{
+		for (Object o : items(dc))
+		{
+			if ("new".equals(((JSONObject) o).get("bucket")) || "new".equals(((JSONObject) o).get("reason")))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	static void targetChecks()
 	{
 		Topic t = new Topic();

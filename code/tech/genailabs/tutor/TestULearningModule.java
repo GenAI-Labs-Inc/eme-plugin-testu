@@ -193,6 +193,9 @@ public class TestULearningModule extends TestUBaseModule
 		engine.applyProfiles(content, learner);
 		if ("dailychallenge".equals(mode))
 		{
+			java.time.LocalDate today = LearningEngine.challengeDate(new Date(), (ZoneId) engine.orgZone()[0]);
+			StreakCalc.In sin = streakInput(engine, getMediaArchive(inReq), user.getId(), today, learner.attempts, null);
+			learner.daysAway = streakFor(engine, getMediaArchive(inReq), user.getId(), sin).daysAway; // Puesta al dia; used only when a new set is built
 			JSONObject dc = engine.dailyChallenge(content, learner);
 			if (Boolean.TRUE.equals(dc.get("complete")) && ((Number) dc.get("total")).intValue() > 0)
 			{

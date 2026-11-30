@@ -488,6 +488,7 @@ public class LearningEngine
 		public List<EvalAttempt> evaluations = new ArrayList<>(); // the learner's evaluation attempts, oldest first (loadLearner)
 		public Map<String, CertRow> certifications = new HashMap<>(); // by topic id (loadLearner)
 		public Map<String, TargetRow> targets = new HashMap<>(); // by topic id (loadLearner)
+		public int daysAway; // consecutive missed/paused/rest days before today (StreakCalc); set by the caller before dailyChallenge, 0 = none
 	}
 
 	/** learn | dailychallenge | improve. Legacy (unverified) and evaluation attempts are not learning attempts. */
@@ -3298,7 +3299,7 @@ public class LearningEngine
 				boolean enrichment = "true".equals(setting("testu_dailychallenge_enrichment"));
 				Set<String> locked = new HashSet<>(locked(subtopicStates(c, l)));
 				locked.addAll(lockedTopicSections(c));
-				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked);
+				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked, l.daysAway, sizeSetting(setting("testu_catchup_mindays"), 5, 1, 60));
 				JSONObject inputs = (JSONObject) built.get("inputs");
 				inputs.put("lockedsubtopics", locked.size());
 				JSONObject progression = new JSONObject(); // policy context of the lock decisions, kept for later explanation
@@ -3475,6 +3476,16 @@ public class LearningEngine
 	 */
 	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked)
 	{
+		return buildDailyChallenge(c, l, inNow, inRequired, inEnrichment, inMin, inMax, inLocked, 0, 5);
+	}
+
+	/**
+	 * Puesta al dia: with inDaysAway >= inCatchupMin (and some reinforcement to serve) the set is reinforcement only (no new
+	 * questions) and n = clamp(inMin + ceil(inDaysAway / 2), 1, 15); cooldown and topic caps stay. inputs.catchup = {daysaway, extra}.
+	 */
+	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked,
+		int inDaysAway, int inCatchupMin)
+	{
 		Set<String> lockedSections = inLocked == null ? Collections.emptySet() : inLocked;
 		List<Topic> eligible = new ArrayList<>();
 		Map<String, String> bandByTopic = new HashMap<>();
@@ -3526,8 +3537,18 @@ public class LearningEngine
 		int recent = last20.size();
 		boolean remediation = l.unresolvedHci.size() >= 3 || (recent >= 8 && hci20 >= Math.max(3, (int) Math.ceil(recent * 0.25)));
 		int n = Math.min(total, inMin + (int) Math.round((inMax - inMin) * clamp(u + r, 0, 1)));
+		boolean catchup = inDaysAway >= inCatchupMin && !reinfPool.isEmpty();
+		int extra = (inDaysAway + 1) / 2;
+		if (catchup)
+		{
+			n = Math.min(reinfPool.size(), (int) clamp(inMin + extra, 1, 15));
+		}
 		double share = clamp(0.5 + u - r, 0.2, 0.7);
-		if (remediation)
+		if (catchup)
+		{
+			share = 0;
+		}
+		else if (remediation)
 		{
 			share = clamp(share, 0, 0.2);
 		}
@@ -3535,12 +3556,12 @@ public class LearningEngine
 		{
 			share = 1.0; // cold start
 		}
-		else if (newPool.isEmpty())
+		else if (newPool.isEmpty() || catchup)
 		{
 			share = 0;
 		}
 		int newTarget = (int) Math.round(n * share);
-		if (!newPool.isEmpty() && !remediation)
+		if (!newPool.isEmpty() && !remediation && !catchup)
 		{
 			newTarget = Math.max(newTarget, 1);
 		}
@@ -3563,8 +3584,11 @@ public class LearningEngine
 		sel.pickReinf(reinfOrder, n - sel.size(), false, true, remediation);
 		sel.pickReinf(reinfOrder, n - sel.size(), false, false, remediation);
 		int newBefore = sel.news.size();
-		sel.pickNew(n - sel.size(), true);
-		sel.pickNew(n - sel.size(), false);
+		if (!catchup)
+		{
+			sel.pickNew(n - sel.size(), true);
+			sel.pickNew(n - sel.size(), false);
+		}
 		if (sel.usedCooldown)
 		{
 			relaxations.add("cooldown");
@@ -3606,6 +3630,13 @@ public class LearningEngine
 		JSONArray relaxed = new JSONArray();
 		relaxed.addAll(relaxations);
 		inputs.put("relaxations", relaxed);
+		if (catchup)
+		{
+			JSONObject cu = new JSONObject();
+			cu.put("daysaway", inDaysAway);
+			cu.put("extra", extra);
+			inputs.put("catchup", cu);
+		}
 		JSONObject flags = new JSONObject();
 		for (String f : new String[] {"pace", "deadlines", "criticalSkills", "retention", "evaluationFailure", "availableTime"})
 		{
