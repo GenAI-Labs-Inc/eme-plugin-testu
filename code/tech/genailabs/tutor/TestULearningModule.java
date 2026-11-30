@@ -94,9 +94,9 @@ public class TestULearningModule extends TestUBaseModule
 		resp.put("streakweek", StreakCalc.week(so, sin));
 		resp.put("streakinfo", streakInfo(engine, getMediaArchive(inReq), user.getId(), sin, so));
 		addHistories(getMediaArchive(inReq), content, learner, topics, user.getId(), zone, today);
-		// ponytail: area is false until Task 8 wires areaweek
+		resp.put("area", AreaMetric.stateFor(engine, getMediaArchive(inReq), urec, learner, today, PEER_K));
 		resp.put("badges", badgesFor(engine, getMediaArchive(inReq), user.getId(), sin, so, subtopic, competent, expert,
-			fixedConfidentMistake(learner.attempts), passed, false));
+			fixedConfidentMistake(learner.attempts), passed, AreaMetric.earnedArea(engine, getMediaArchive(inReq), urec, learner, sin, PEER_K)));
 		resp.put("now", LearningEngine.iso(now));
 		reply(inReq, resp);
 	}
@@ -3087,14 +3087,14 @@ public class TestULearningModule extends TestUBaseModule
 	 * pauses, the shifts, testu_restdays, the protector settings and since = testu_streak_since (saved as today when blank, once).
 	 * inJobroles: unused here (pause limits are pauseLimits).
 	 */
-	protected StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.util.Collection<String> inJobroles,
+	protected static StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.util.Collection<String> inJobroles,
 			java.time.LocalDate inToday)
 	{
 		return streakInput(engine, archive, inUserid, inToday, null, null);
 	}
 
 	/** As above; inAttempts = the learner's loaded answers (null = loaded here); outScores (not null) gets day -> {correct, total}. */
-	protected StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
+	protected static StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
 			java.util.List<LearningEngine.Attempt> inAttempts, java.util.Map<java.time.LocalDate, int[]> outScores)
 	{
 		StreakCalc.In in = skipInput(engine, archive, inUserid, inToday);
@@ -3109,7 +3109,7 @@ public class TestULearningModule extends TestUBaseModule
 	}
 
 	/** streakInput without the answers: only what StreakCalc.skipKind reads (pauses, shifts, rest days, since) plus the protector settings. */
-	protected StreakCalc.In skipInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday)
+	protected static StreakCalc.In skipInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday)
 	{
 		StreakCalc.In in = new StreakCalc.In();
 		in.today = inToday;
@@ -3605,14 +3605,14 @@ public class TestULearningModule extends TestUBaseModule
 	 * Finished Daily Challenges (day -> {correct, total}) on days before inUntil and not before inFrom (null = all history): one
 	 * dailychallengeset query; inAttempts (null = loaded on the first finished-looking set) are scanned per question.
 	 */
-	protected java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
+	protected static java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
 			java.time.LocalDate inUntil, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts)
 	{
 		return finishedChallenges(engine, archive, inUserid, inUntil, inFrom, inAttempts, null, null);
 	}
 
 	/** As above; outProgress (when not null) also gets day -> {answered, total} for every set on or after inProgressFrom, finished or not. */
-	protected java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
+	protected static java.util.Map<java.time.LocalDate, int[]> finishedChallenges(LearningEngine engine, MediaArchive archive, String inUserid,
 			java.time.LocalDate inUntil, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts,
 			java.util.Map<java.time.LocalDate, int[]> outProgress, java.time.LocalDate inProgressFrom)
 	{
