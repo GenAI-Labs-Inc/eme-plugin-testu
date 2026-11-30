@@ -16,7 +16,7 @@ import org.openedit.hittracker.HitTracker;
 import org.openedit.profile.UserProfile;
 import org.openedit.users.User;
 
-/** services/testu/learn/{state,next,exposure,answer,subtopicpolicy,unlockbackfill}.json -- thin wrappers over LearningEngine for the signed-in user. */
+/** services/testu/learn/{state,streak,pause,shift,next,exposure,answer,subtopicpolicy,unlockbackfill}.json -- thin wrappers over LearningEngine for the signed-in user. */
 public class TestULearningModule extends TestUBaseModule
 {
 	private static final org.apache.commons.logging.Log log = org.apache.commons.logging.LogFactory.getLog(TestULearningModule.class);
@@ -84,22 +84,16 @@ public class TestULearningModule extends TestUBaseModule
 		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
 		resp.put("secondsperquestion", engine.secondsPerQuestion());
 		resp.put("learnsize", LearningEngine.sizeSetting(engine.setting("testu_learn_size"), 6, 1, 30));
-		// Daily Challenge streak and badges: one dailychallengeset query over all history, attempts already loaded.
+		// Daily Challenge streak (StreakCalc) and badges: one dailychallengeset query over all history, attempts already loaded.
 		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
-		java.time.LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
-		java.util.Map<java.time.LocalDate, int[]> progress = new java.util.HashMap<>();
-		java.util.Map<java.time.LocalDate, int[]> done = finishedChallenges(engine, getMediaArchive(inReq), user.getId(), today.plusDays(1), null, learner.attempts,
-			progress, monday);
-		int streak = challengeStats(done, today.plusDays(1))[0]; // today finished counts
-		if (streak == 0)
-		{
-			streak = challengeStats(done, today)[0];
-		}
-		resp.put("streak", streak);
-		resp.put("streakweek", weekStates(today, done.keySet(), progress));
+		StreakCalc.In sin = streakInput(engine, getMediaArchive(inReq), user.getId(), today, learner.attempts, null);
+		StreakCalc.Out so = streakFor(engine, getMediaArchive(inReq), user.getId(), sin);
+		resp.put("streak", so.streak); // old apps read streak and streakweek
+		resp.put("streakweek", StreakCalc.week(so, sin));
+		resp.put("streakinfo", streakInfo(engine, getMediaArchive(inReq), user.getId(), sin, so));
 		addHistories(getMediaArchive(inReq), content, learner, topics, user.getId(), zone, today);
-		int best = Math.max(streak, bestStreak(done));
-		Object[][] earned = {{"first", !done.isEmpty()}, {"streak3", best >= 3}, {"streak5", best >= 5}, {"subtopic", subtopic},
+		int best = so.best;
+		Object[][] earned = {{"first", !sin.done.isEmpty()}, {"streak3", best >= 3}, {"streak5", best >= 5}, {"subtopic", subtopic},
 			{"fix", fixedConfidentMistake(learner.attempts)}, {"passed", passed}};
 		JSONArray badges = new JSONArray();
 		for (Object[] b : earned)
@@ -3048,14 +3042,440 @@ public class TestULearningModule extends TestUBaseModule
 	}
 
 	/**
-	 * {streak, correct, total} of the learner's finished Daily Challenges before inToday (see challengeStats), from the stored
+	 * {streak, correct, total} of the learner's finished Daily Challenges before inToday (StreakCalc rules), from the stored
 	 * sets and Daily Challenge answers. A set is finished when each of its questions has a Daily Challenge answer since it was
 	 * built (LearningEngine.challengeItemDone); a question's first such answer is the one scored.
 	 */
 	protected int[] recentChallenges(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
 			java.util.List<LearningEngine.Attempt> inAttempts)
 	{
-		return challengeStats(finishedChallenges(engine, archive, inUserid, inToday, inToday.minusDays(60), inAttempts), inToday);
+		java.util.Map<java.time.LocalDate, int[]> scores = new java.util.HashMap<>();
+		StreakCalc.In in = streakInput(engine, archive, inUserid, inToday, inAttempts, scores);
+		in.done.remove(inToday); // the streak up to yesterday, as before
+		StreakCalc.Out o = StreakCalc.compute(in);
+		java.time.LocalDate last = in.done.stream().max(java.time.LocalDate::compareTo).orElse(null);
+		// ponytail: score = the last finished day before today; recentLine still words it as previousWorkday until Task 7
+		int[] score = o.streak == 0 || last == null ? null : scores.get(last);
+		return score == null ? new int[] {0, 0, 0} : new int[] {o.streak, score[0], score[1]};
+	}
+
+	/**
+	 * StreakCalc input for inUserid on inToday (org-local): finished Daily Challenges (today included) and per-day progress, the
+	 * pauses, the shifts, testu_restdays, the protector settings and since = testu_streak_since (saved as today when blank, once).
+	 * inJobroles: unused here (pause limits are pauseLimits).
+	 */
+	protected StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.util.Collection<String> inJobroles,
+			java.time.LocalDate inToday)
+	{
+		return streakInput(engine, archive, inUserid, inToday, null, null);
+	}
+
+	/** As above; inAttempts = the learner's loaded answers (null = loaded here); outScores (not null) gets day -> {correct, total}. */
+	protected StreakCalc.In streakInput(LearningEngine engine, MediaArchive archive, String inUserid, java.time.LocalDate inToday,
+			java.util.List<LearningEngine.Attempt> inAttempts, java.util.Map<java.time.LocalDate, int[]> outScores)
+	{
+		StreakCalc.In in = new StreakCalc.In();
+		in.today = inToday;
+		java.util.Map<java.time.LocalDate, int[]> done = finishedChallenges(engine, archive, inUserid, inToday.plusDays(1), null, inAttempts,
+			in.progress, java.time.LocalDate.MIN);
+		in.done.addAll(done.keySet());
+		if (outScores != null)
+		{
+			outScores.putAll(done);
+		}
+		in.pauses = loadPauses(archive, inUserid);
+		for (Object o : archive.query("learnershift").exact("user", inUserid).search())
+		{
+			StreakCalc.Shift sh = shiftOf((Data) o);
+			if (sh != null)
+			{
+				in.shifts.add(sh);
+			}
+		}
+		in.orgRest = StreakCalc.parseRestDays(engine.setting("testu_restdays"));
+		in.protectorsEvery = LearningEngine.sizeSetting(engine.setting("testu_protectors_every"), 7, 1, 365);
+		in.protectorsMax = LearningEngine.sizeSetting(engine.setting("testu_protectors_max"), 2, 0, 30);
+		String since = engine.setting("testu_streak_since");
+		in.since = parseDay(since);
+		if (in.since == null)
+		{
+			in.since = inToday; // launch migration (call 1): the new rules apply from the first read after deploy
+			archive.setCatalogSettingValue("testu_streak_since", inToday.toString());
+		}
+		return in;
+	}
+
+	/** compute, then save each earn and each closed-block use missing from streakprotector (a documented read-write, under WRITE_LOCK). */
+	protected StreakCalc.Out streakFor(LearningEngine engine, MediaArchive archive, String inUserid, StreakCalc.In in)
+	{
+		StreakCalc.Out o = StreakCalc.compute(in);
+		java.time.LocalDate last = in.done.stream().max(java.time.LocalDate::compareTo).orElse(null);
+		java.util.Map<String, String[]> want = new java.util.LinkedHashMap<>(); // id -> {day, kind}
+		for (java.time.LocalDate d : o.earns)
+		{
+			want.put(inUserid + "_" + d + "_earn", new String[] {d.toString(), "earn"});
+		}
+		for (java.time.LocalDate d : o.uses)
+		{
+			if (last != null && d.isBefore(last)) // ruling: a block still open (ends yesterday) is shown protected, not written
+			{
+				want.put(inUserid + "_" + d + "_use", new String[] {d.toString(), "use"});
+			}
+		}
+		if (want.isEmpty())
+		{
+			return o;
+		}
+		for (Object r : archive.query("streakprotector").exact("user", inUserid).search())
+		{
+			want.remove(((Data) r).getId());
+		}
+		if (want.isEmpty())
+		{
+			return o;
+		}
+		Searcher s = archive.getSearcher("streakprotector");
+		synchronized (LearningEngine.WRITE_LOCK)
+		{
+			for (java.util.Map.Entry<String, String[]> e : want.entrySet())
+			{
+				if (s.searchById(e.getKey()) != null)
+				{
+					continue;
+				}
+				Data d = s.createNewData();
+				d.setId(e.getKey());
+				d.setValue("user", inUserid);
+				d.setValue("protectday", e.getValue()[0]);
+				d.setValue("kind", e.getValue()[1]);
+				s.saveData(d, null);
+			}
+		}
+		return o;
+	}
+
+	/** state.json streakinfo. */
+	protected JSONObject streakInfo(LearningEngine engine, MediaArchive archive, String inUserid, StreakCalc.In in, StreakCalc.Out o)
+	{
+		JSONObject j = new JSONObject();
+		j.put("best", o.best);
+		j.put("protectors", o.protectors);
+		j.put("protectorsmax", in.protectorsMax);
+		j.put("nextmilestone", o.nextMilestone);
+		j.put("pausedtoday", o.pausedToday);
+		j.put("pause", o.pause == null ? null : pauseJson(o.pause));
+		j.put("shift", shiftJson(currentShiftRow(archive, inUserid, in.today)));
+		int min = LearningEngine.sizeSetting(engine.setting("testu_catchup_mindays"), 5, 1, 60);
+		JSONObject catchup = null;
+		if (o.daysAway >= min && !in.done.contains(in.today))
+		{
+			catchup = new JSONObject();
+			catchup.put("daysaway", o.daysAway);
+		}
+		j.put("catchup", catchup);
+		return j;
+	}
+
+	/**
+	 * streak.json?month=yyyy-MM (default this month): {days:[{date,state}], pauses (newest first), pauseleft (null = no yearly
+	 * limit), limits:{maxdays, yeardays}}.
+	 */
+	public void streak(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		LearningEngine engine = new LearningEngine(archive);
+		java.time.LocalDate today = LearningEngine.challengeDate(new Date(), (ZoneId) engine.orgZone()[0]);
+		java.time.YearMonth month;
+		try
+		{
+			String m = param(inReq, "month");
+			month = m == null ? java.time.YearMonth.from(today) : java.time.YearMonth.parse(m);
+		}
+		catch (Exception e)
+		{
+			fail(inReq, 400, "bad_month");
+			return;
+		}
+		StreakCalc.In in = streakInput(engine, archive, user.getId(), today, null, null);
+		StreakCalc.Out o = streakFor(engine, archive, user.getId(), in);
+		int[] limits = pauseLimits(engine, archive, LearningEngine.jobrolesOf(freshUser(archive, user)));
+		JSONArray pauses = new JSONArray();
+		java.util.List<StreakCalc.Pause> sorted = new java.util.ArrayList<>(in.pauses);
+		sorted.sort((a, b) -> b.from.compareTo(a.from));
+		for (StreakCalc.Pause p : sorted)
+		{
+			pauses.add(pauseJson(p));
+		}
+		JSONObject lim = new JSONObject();
+		lim.put("maxdays", limits[0]);
+		lim.put("yeardays", limits[1]);
+		JSONObject resp = new JSONObject();
+		resp.put("ok", Boolean.TRUE);
+		resp.put("days", StreakCalc.month(o, in, month));
+		resp.put("pauses", pauses);
+		resp.put("pauseleft", limits[1] == 0 ? null : Math.max(0, limits[1] - StreakCalc.pausedDaysIn(in.pauses, today.getYear())));
+		resp.put("limits", lim);
+		reply(inReq, resp);
+	}
+
+	/**
+	 * pause.json POST: action=create&from&to&reason -> {ok, pause} or 409 {error: validatePause code}; action=cancel&id deletes a
+	 * pause not started yet; action=end&id ends a running pause yesterday (deleted when it started today). Own pauses only.
+	 */
+	public void pause(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		if (inReq.getRequest() == null || !"POST".equalsIgnoreCase(inReq.getRequest().getMethod()))
+		{
+			fail(inReq, 405, "post_required");
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		LearningEngine engine = new LearningEngine(archive);
+		java.time.LocalDate today = LearningEngine.challengeDate(new Date(), (ZoneId) engine.orgZone()[0]);
+		String action = param(inReq, "action");
+		Searcher s = archive.getSearcher("streakpause");
+		JSONObject resp = new JSONObject();
+		resp.put("ok", Boolean.TRUE);
+		if ("create".equals(action))
+		{
+			int[] limits = pauseLimits(engine, archive, LearningEngine.jobrolesOf(freshUser(archive, user)));
+			StreakCalc.Pause p = new StreakCalc.Pause();
+			p.from = parseDay(param(inReq, "from"));
+			p.to = parseDay(param(inReq, "to"));
+			p.reason = "other".equals(param(inReq, "reason")) ? "other" : "vacation";
+			synchronized (LearningEngine.WRITE_LOCK)
+			{
+				// ponytail: overlap is checked against a query; two creates inside the index refresh window could both pass
+				StreakCalc.In in = new StreakCalc.In();
+				in.today = today;
+				in.pauses = loadPauses(archive, user.getId());
+				String err = StreakCalc.validatePause(in, p.from, p.to, limits);
+				if (err != null)
+				{
+					fail(inReq, 409, err);
+					return;
+				}
+				Data d = s.createNewData();
+				d.setValue("user", user.getId());
+				d.setValue("startday", p.from.toString());
+				d.setValue("endday", p.to.toString());
+				d.setValue("pausereason", p.reason);
+				d.setValue("datecreated", new Date());
+				s.saveData(d, null);
+				p.id = d.getId();
+			}
+			resp.put("pause", pauseJson(p));
+			reply(inReq, resp);
+			return;
+		}
+		if (!"cancel".equals(action) && !"end".equals(action))
+		{
+			fail(inReq, 400, "bad_action");
+			return;
+		}
+		String id = param(inReq, "id");
+		synchronized (LearningEngine.WRITE_LOCK)
+		{
+			Data d = id == null ? null : (Data) s.searchById(id);
+			StreakCalc.Pause p = d == null || !user.getId().equals(d.get("user")) ? null : pauseOf(d);
+			if (p == null)
+			{
+				fail(inReq, 404, "unknown_pause");
+				return;
+			}
+			if ("cancel".equals(action) ? !p.from.isAfter(today) : p.from.isAfter(today) || p.to.isBefore(today))
+			{
+				fail(inReq, 409, "cancel".equals(action) ? "already_started" : "not_running");
+				return;
+			}
+			if ("cancel".equals(action) || p.from.equals(today))
+			{
+				s.delete(d, null);
+				resp.put("pause", null);
+			}
+			else
+			{
+				p.to = today.minusDays(1);
+				d.setValue("endday", p.to.toString());
+				s.saveData(d, null);
+				resp.put("pause", pauseJson(p));
+			}
+		}
+		reply(inReq, resp);
+	}
+
+	/**
+	 * shift.json GET -> {pattern, anchor} | {} (the shift valid today). POST pattern (a shiftpattern list id, or none) and anchor
+	 * (yyyy-MM-dd, not before today - 60; ignored for none) saves a learnershift row valid from today (id <user>_<today>).
+	 */
+	public void shift(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		LearningEngine engine = new LearningEngine(archive);
+		java.time.LocalDate today = LearningEngine.challengeDate(new Date(), (ZoneId) engine.orgZone()[0]);
+		if (inReq.getRequest() != null && "POST".equalsIgnoreCase(inReq.getRequest().getMethod()))
+		{
+			String pattern = param(inReq, "pattern");
+			java.time.LocalDate anchor = parseDay(param(inReq, "anchor"));
+			boolean none = "none".equals(pattern);
+			if (pattern == null || !none && archive.getData("shiftpattern", pattern) == null)
+			{
+				fail(inReq, 400, "bad_pattern");
+				return;
+			}
+			if (!none && (anchor == null || anchor.isBefore(today.minusDays(60))))
+			{
+				fail(inReq, 400, "bad_anchor");
+				return;
+			}
+			Searcher s = archive.getSearcher("learnershift");
+			String id = user.getId() + "_" + today;
+			synchronized (LearningEngine.WRITE_LOCK)
+			{
+				Data d = (Data) s.searchById(id);
+				if (d == null)
+				{
+					d = s.createNewData();
+					d.setId(id);
+				}
+				d.setValue("user", user.getId());
+				d.setValue("shiftpattern", pattern);
+				d.setValue("anchorday", none ? null : anchor.toString());
+				d.setValue("validfrom", today.toString());
+				s.saveData(d, null);
+			}
+		}
+		JSONObject resp = shiftJson(currentShiftRow(archive, user.getId(), today));
+		reply(inReq, resp == null ? new JSONObject() : resp);
+	}
+
+	/** {maxdays, yeardays} for a learner: the org (streakpolicy row org, else testu_pause_maxdays / _yeardays) and their jobroles' rows. */
+	protected int[] pauseLimits(LearningEngine engine, MediaArchive archive, java.util.Collection<String> inJobroles)
+	{
+		int orgMax = LearningEngine.sizeSetting(engine.setting("testu_pause_maxdays"), 14, 1, 366);
+		int orgYear = LearningEngine.sizeSetting(engine.setting("testu_pause_yeardays"), 30, 0, 366);
+		java.util.Map<String, Data> rows = new java.util.HashMap<>();
+		for (Object o : archive.query("streakpolicy").all().search())
+		{
+			rows.put(((Data) o).getId(), (Data) o);
+		}
+		Data org = rows.remove("org");
+		if (org != null)
+		{
+			orgMax = LearningEngine.intOr(org.get("pausemaxdays"), orgMax);
+			orgYear = LearningEngine.intOr(org.get("pauseyeardays"), orgYear);
+		}
+		java.util.Map<String, int[]> policy = new java.util.HashMap<>();
+		for (Data r : rows.values()) // a blank value = the org's
+		{
+			policy.put(r.getId(), new int[] {LearningEngine.intOr(r.get("pausemaxdays"), orgMax), LearningEngine.intOr(r.get("pauseyeardays"), orgYear)});
+		}
+		return StreakCalc.pauseLimits(policy, inJobroles, orgMax, orgYear);
+	}
+
+	private static java.util.List<StreakCalc.Pause> loadPauses(MediaArchive archive, String inUserid)
+	{
+		java.util.List<StreakCalc.Pause> out = new java.util.ArrayList<>();
+		for (Object o : archive.query("streakpause").exact("user", inUserid).search())
+		{
+			StreakCalc.Pause p = pauseOf((Data) o);
+			if (p != null)
+			{
+				out.add(p);
+			}
+		}
+		return out;
+	}
+
+	private static StreakCalc.Pause pauseOf(Data d)
+	{
+		StreakCalc.Pause p = new StreakCalc.Pause();
+		p.id = d.getId();
+		p.from = parseDay(d.get("startday"));
+		p.to = parseDay(d.get("endday"));
+		p.reason = d.get("pausereason");
+		return p.from == null || p.to == null ? null : p;
+	}
+
+	private static JSONObject pauseJson(StreakCalc.Pause p)
+	{
+		JSONObject j = new JSONObject();
+		j.put("id", p.id);
+		j.put("from", p.from.toString());
+		j.put("to", p.to.toString());
+		j.put("reason", p.reason);
+		return j;
+	}
+
+	/** A learnershift row as a StreakCalc.Shift: pattern "<on>x<off>"; "none" (or unparsable) = off 0, no shift. null without validfrom. */
+	private static StreakCalc.Shift shiftOf(Data d)
+	{
+		StreakCalc.Shift s = new StreakCalc.Shift();
+		s.validfrom = parseDay(d.get("validfrom"));
+		s.anchor = parseDay(d.get("anchorday"));
+		String[] p = String.valueOf(d.get("shiftpattern")).split("x");
+		if (p.length == 2)
+		{
+			s.on = LearningEngine.intOr(p[0], 0);
+			s.off = LearningEngine.intOr(p[1], 0);
+		}
+		return s.validfrom == null ? null : s;
+	}
+
+	/** The learnershift row valid on inToday (greatest validfrom <= today), or null. */
+	private static Data currentShiftRow(MediaArchive archive, String inUserid, java.time.LocalDate inToday)
+	{
+		Data best = null;
+		for (Object o : archive.query("learnershift").exact("user", inUserid).search())
+		{
+			Data d = (Data) o;
+			String v = d.get("validfrom");
+			if (v != null && v.compareTo(inToday.toString()) <= 0 && (best == null || v.compareTo(best.get("validfrom")) > 0))
+			{
+				best = d;
+			}
+		}
+		return best;
+	}
+
+	/** {pattern, anchor}, or null for no row / pattern none. */
+	private static JSONObject shiftJson(Data d)
+	{
+		if (d == null || d.get("shiftpattern") == null || "none".equals(d.get("shiftpattern")))
+		{
+			return null;
+		}
+		JSONObject j = new JSONObject();
+		j.put("pattern", d.get("shiftpattern"));
+		j.put("anchor", d.get("anchorday"));
+		return j;
+	}
+
+	private static java.time.LocalDate parseDay(String s)
+	{
+		try
+		{
+			return s == null || s.trim().isEmpty() ? null : java.time.LocalDate.parse(s.trim());
+		}
+		catch (Exception e)
+		{
+			return null;
+		}
 	}
 
 	/**
@@ -3139,24 +3559,6 @@ public class TestULearningModule extends TestUBaseModule
 			}
 		}
 		return done;
-	}
-
-	/** Longest run of finished workdays in inDone (weekends neither count nor break it, as in challengeStats). Pure. */
-	public static int bestStreak(java.util.Map<java.time.LocalDate, int[]> inDone)
-	{
-		int best = 0, run = 0;
-		java.time.LocalDate prev = null;
-		for (java.time.LocalDate d : new java.util.TreeSet<>(inDone.keySet()))
-		{
-			if (d.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY)
-			{
-				continue;
-			}
-			run = prev != null && previousWorkday(d).equals(prev) ? run + 1 : 1;
-			best = Math.max(best, run);
-			prev = d;
-		}
-		return best;
 	}
 
 	/** True when some question was answered sure (LearningEngine.isSure) and wrong, then correct later. inAttempts oldest first. Pure. */
@@ -3280,28 +3682,6 @@ public class TestULearningModule extends TestUBaseModule
 		java.util.Collections.sort(v);
 		int n = v.size();
 		return n % 2 == 1 ? v.get(n / 2) : Math.round((v.get(n / 2 - 1) + v.get(n / 2)) / 2f);
-	}
-
-	/**
-	 * streakweek: Mon..Sun of inToday's week, {date, state, answered, total}. state: done (challenge finished), partial (answered > 0,
-	 * not finished), today (nothing answered yet), future, rest (weekend, nothing answered), missed (past workday, nothing answered).
-	 * inProgress: day -> {answered, total} of that day's set (no set = 0/0). Pure.
-	 */
-	public static JSONArray weekStates(java.time.LocalDate inToday, Set<java.time.LocalDate> inDone, java.util.Map<java.time.LocalDate, int[]> inProgress)
-	{
-		JSONArray week = new JSONArray();
-		java.time.LocalDate monday = inToday.with(java.time.DayOfWeek.MONDAY);
-		for (int i = 0; i < 7; i++)
-		{
-			java.time.LocalDate d = monday.plusDays(i);
-			int[] p = inProgress.getOrDefault(d, new int[2]);
-			String state = inDone.contains(d) ? "done" : p[0] > 0 ? "partial" : d.equals(inToday) ? "today" : d.isAfter(inToday) ? "future"
-				: i >= 5 ? "rest" : "missed";
-			JSONObject o = new JSONObject();
-			o.put("date", d.toString()); o.put("state", state); o.put("answered", p[0]); o.put("total", p[1]);
-			week.add(o);
-		}
-		return week;
 	}
 
 	/** % per option (inLetters order) of inChoices (one letter per person), rounded. Pure. */
@@ -3594,23 +3974,6 @@ public class TestULearningModule extends TestUBaseModule
 		return d;
 	}
 
-	/**
-	 * {streak, correct, total} from finished challenges (day -> {correct, total}). streak = finished workdays in a row ending on the
-	 * workday before inToday (weekends neither count nor break it); correct/total = that workday's score. {0, 0, 0} when it was not
-	 * finished. Pure.
-	 */
-	public static int[] challengeStats(java.util.Map<java.time.LocalDate, int[]> inDone, java.time.LocalDate inToday)
-	{
-		java.time.LocalDate last = previousWorkday(inToday);
-		int streak = 0;
-		for (java.time.LocalDate d = last; inDone.containsKey(d); d = previousWorkday(d))
-		{
-			streak++;
-		}
-		int[] score = inDone.get(last);
-		return score == null ? new int[] {0, 0, 0} : new int[] {streak, score[0], score[1]};
-	}
-
 	// Per day, Monday..Friday then the weekend (Saturday/Sunday: the app's card only, no email goes out): preheader, title, mood
 	// sentence, "it's ready" sentence (email only; "" = none), closing. The email body = mood + ready; the Hoy card = title + mood,
 	// then the app's own question counts. Spanish copy: docs/copy/desafio-diario-minsur.es.md.
@@ -3649,7 +4012,7 @@ public class TestULearningModule extends TestUBaseModule
 	}
 
 	/**
-	 * The streak / last-score sentence for inRecent = {streak, correct, total} (challengeStats) on inToday, or null when there is
+	 * The streak / last-score sentence for inRecent = {streak, correct, total} (recentChallenges) on inToday, or null when there is
 	 * no streak (then nothing is said, no number is made up). Pure.
 	 */
 	public static String recentLine(boolean inEnglish, java.time.LocalDate inToday, int[] inRecent)
@@ -3704,7 +4067,7 @@ public class TestULearningModule extends TestUBaseModule
 	/**
 	 * {subject, html} of the Daily Challenge email for inToday (the learner's local date). HTML only, TestU Learn's dark theme
 	 * (app-genailabs lib/testu/testu_theme.dart tokens) as inline CSS in tables, for Gmail, Outlook and Apple Mail. inRecent =
-	 * {streak, correct, total} (challengeStats) or null: the streak/score line only when there is one. inAvatar = absolute URL of the
+	 * {streak, correct, total} (recentChallenges) or null: the streak/score line only when there is one. inAvatar = absolute URL of the
 	 * tutor's picture, or null (then just the name). Copy: dayCopy / recentLine, docs/copy/desafio-diario-minsur.es.md. inMissionLine
 	 * (nullable): one mission-agent line + a button to inMissionLink (the app root), prepended when the learner has an active goal
 	 * (status not no_goal/pace). Pure.

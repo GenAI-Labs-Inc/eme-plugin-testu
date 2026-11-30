@@ -92,47 +92,17 @@ public class DailyChallengeEmailCheck
 		ok("allowlist excludes everyone else, switch on or off", !TestULearningModule.mayReceive("true", "b@x.pe", "a@x.pe", can) && !TestULearningModule.mayReceive(null, "b@x.pe", "a@x.pe", can), "");
 		ok("allowlist still needs the permission", !TestULearningModule.mayReceive(null, "a@x.pe", "a@x.pe", cannot), "");
 
-		// ---- streak and last score: workdays in a row ending on the workday before today; weekends neither count nor break it
+		// ---- previous workday (recentLine wording until Task 7)
 		java.time.LocalDate mon = java.time.LocalDate.parse("2026-09-21"), thu = java.time.LocalDate.parse("2026-09-24");
 		ok("previous workday of Monday is Friday", TestULearningModule.previousWorkday(mon).toString().equals("2026-09-18"), TestULearningModule.previousWorkday(mon));
-		java.util.Map<java.time.LocalDate, int[]> done = new java.util.HashMap<>();
-		ok("nothing finished: {0,0,0}", java.util.Arrays.toString(TestULearningModule.challengeStats(done, thu)).equals("[0, 0, 0]"), "");
-		done.put(java.time.LocalDate.parse("2026-09-17"), new int[] {3, 5}); // Thu
-		done.put(java.time.LocalDate.parse("2026-09-18"), new int[] {5, 5}); // Fri
-		done.put(java.time.LocalDate.parse("2026-09-21"), new int[] {2, 5}); // Mon
-		done.put(java.time.LocalDate.parse("2026-09-23"), new int[] {4, 5}); // Wed
-		ok("Thursday after Wednesday only (Tuesday missed): streak 1, 4 of 5", java.util.Arrays.toString(TestULearningModule.challengeStats(done, thu)).equals("[1, 4, 5]"),
-			java.util.Arrays.toString(TestULearningModule.challengeStats(done, thu)));
-		ok("Tuesday: Thu+Fri+Mon across the weekend = 3, Monday's 2 of 5",
-			java.util.Arrays.toString(TestULearningModule.challengeStats(done, java.time.LocalDate.parse("2026-09-22"))).equals("[3, 2, 5]"), "");
-		ok("Friday after a missed Thursday: no streak line", TestULearningModule.challengeStats(done, java.time.LocalDate.parse("2026-09-25"))[0] == 0, "");
-		ok("best streak = Thu+Fri+Mon across the weekend", TestULearningModule.bestStreak(done) == 3, TestULearningModule.bestStreak(done));
+		// challengeStats / bestStreak / weekStates moved to StreakCalc (tools/StreakCalcCheck.java)
 		Attempt sureWrong = new Attempt(), right = new Attempt(), unsureWrong = new Attempt();
 		sureWrong.questionid = right.questionid = unsureWrong.questionid = "q1";
 		sureWrong.confidence = "confident"; unsureWrong.confidence = "notsure"; right.correct = true;
 		ok("fix badge: sure-wrong then right", TestULearningModule.fixedConfidentMistake(List.of(sureWrong, right))
 			&& !TestULearningModule.fixedConfidentMistake(List.of(right, sureWrong)) && !TestULearningModule.fixedConfidentMistake(List.of(unsureWrong, right)), "");
 
-		// ---- streakweek states: Wednesday 2026-09-23; Mon done, Tue nothing (missed), Wed 3/8 (partial), Sat 2/8 later (impossible, still partial)
 		java.time.LocalDate wed = java.time.LocalDate.parse("2026-09-23");
-		java.util.Map<java.time.LocalDate, int[]> prog = new java.util.HashMap<>();
-		prog.put(java.time.LocalDate.parse("2026-09-21"), new int[] {8, 8});
-		prog.put(wed, new int[] {3, 8});
-		String states = "";
-		for (Object o : TestULearningModule.weekStates(wed, Set.of(java.time.LocalDate.parse("2026-09-21")), prog))
-		{
-			states += ((JSONObject) o).get("state") + " ";
-		}
-		ok("week: done missed partial future future future future", states.equals("done missed partial future future future future "), states);
-		JSONObject wedRow = (JSONObject) TestULearningModule.weekStates(wed, Set.of(), prog).get(2);
-		ok("week row carries date and answered/total", "2026-09-23".equals(wedRow.get("date")) && wedRow.get("answered").equals(3) && wedRow.get("total").equals(8), wedRow);
-		states = "";
-		for (Object o : TestULearningModule.weekStates(java.time.LocalDate.parse("2026-09-27"), Set.of(), new java.util.HashMap<>()))
-		{
-			states += ((JSONObject) o).get("state") + " ";
-		}
-		ok("Sunday, nothing done: missed x5, rest, today", states.equals("missed missed missed missed missed rest today "), states);
-
 		// ---- calibration: mapping, per-day accuracy vs confidence, gap, k-anonymous median, option shares
 		ok("confidence 25/50/75/100, unknown null", TestULearningModule.confidencePercent("noidea") == 25 && TestULearningModule.confidencePercent("notsure") == 50
 			&& TestULearningModule.confidencePercent("mostlysure") == 75 && TestULearningModule.confidencePercent("confident") == 100

@@ -166,12 +166,41 @@ public class StreakCalcCheck
 			&& "done".equals(wed.get("state")) && "pending".equals(((JSONObject) w.get(3)).get("state")) && "future".equals(fri.get("state"))
 			&& "future".equals(sat.get("state")) && Integer.valueOf(0).equals(fri.get("total")));
 		JSONArray mo = StreakCalc.month(o, in, YearMonth.of(2026, 11));
-		check("monthShape", mo.size() == 30 && "rest".equals(((JSONObject) mo.get(0)).get("state")) && "missed".equals(((JSONObject) mo.get(1)).get("state"))
+		check("monthShape", mo.size() == 30 && "rest".equals(((JSONObject) mo.get(0)).get("state")) && "rest".equals(((JSONObject) mo.get(1)).get("state")) // before the first done day
+			&& "partial".equals(((JSONObject) mo.get(23)).get("state"))
 			&& "done".equals(((JSONObject) mo.get(22)).get("state")) && "future".equals(((JSONObject) mo.get(29)).get("state")));
 		check("pauseUpcoming", o.pause != null && "p".equals(o.pause.id) && !o.pausedToday);
 		in.pauses.add(pause("now", "2026-11-26", "2026-11-27"));
 		o = StreakCalc.compute(in);
 		check("pauseRunning", o.pause != null && "now".equals(o.pause.id) && o.pausedToday && "paused".equals(o.states.get(TODAY)));
+
+		List<Pause> year = Arrays.asList(pause("a", "2026-03-01", "2026-03-10"), pause("b", "2026-11-16", "2026-11-20"), pause("c", "2025-12-30", "2026-01-02"));
+		check("pauseLeftYear", 30 - StreakCalc.pausedDaysIn(year.subList(0, 2), 2026) == 15 && StreakCalc.pausedDaysIn(year, 2025) == 2
+			&& StreakCalc.pausedDaysIn(year, 2026) == 17);
+
+		// call 1: a done day before since on a weekend is plain rest (old rule ignored weekend days)
+		in = in("2026-11-20", "2026-11-21", "2026-11-23", "2026-11-24", "2026-11-25");
+		in.since = d("2026-11-25");
+		o = StreakCalc.compute(in);
+		check("legacyWeekendDoneIsRest", o.streak == 4 && o.best == 4 && "rest".equals(o.states.get(d("2026-11-21"))));
+
+		// Fri 20 missed, Sat/Sun rest, Mon 23 missed: a block of 2 with 1 held -> none spent, the streak breaks
+		in = range("2026-11-13", "2026-11-19"); in.done.add(d("2026-11-24")); in.done.add(d("2026-11-25"));
+		in.orgRest = WEEKEND;
+		o = StreakCalc.compute(in);
+		check("skipInsideBlock", o.uses.isEmpty() && o.protectors == 1 && o.streak == 2 && "missed".equals(o.states.get(d("2026-11-20")))
+			&& "rest".equals(o.states.get(d("2026-11-21"))) && "missed".equals(o.states.get(d("2026-11-23"))));
+
+		in = in("2026-11-25");
+		in.progress.put(d("2026-11-23"), new int[] {2, 6});
+		o = StreakCalc.compute(in);
+		w = StreakCalc.week(o, in);
+		JSONArray empty = StreakCalc.week(StreakCalc.compute(in()), in());
+		check("beforeFirstIsRest", "partial".equals(((JSONObject) w.get(0)).get("state")) && "rest".equals(((JSONObject) w.get(1)).get("state"))
+			&& "done".equals(((JSONObject) w.get(2)).get("state")) && "rest".equals(((JSONObject) empty.get(0)).get("state"))
+			&& "pending".equals(((JSONObject) empty.get(3)).get("state")));
+
+		check("pauseLimitsNullRoles", Arrays.equals(StreakCalc.pauseLimits(policy, null, 14, 30), new int[] {14, 30}));
 
 		if (failures > 0)
 		{

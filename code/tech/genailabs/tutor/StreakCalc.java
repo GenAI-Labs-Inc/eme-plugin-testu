@@ -54,6 +54,8 @@ public final class StreakCalc
 	{
 		public int streak, best, protectors, nextMilestone, daysAway;
 		public boolean pausedToday;
+		public LocalDate first; // first ever done day, null = none; days before it show "rest"
+
 		public Pause pause; // running or next upcoming, else null
 		public List<LocalDate> earns = new ArrayList<>(), uses = new ArrayList<>();
 		public Map<LocalDate, String> states = new TreeMap<>(); // every day walked, plus today
@@ -78,7 +80,7 @@ public final class StreakCalc
 		for (LocalDate d = first; d != null && !d.isAfter(end); d = d.plusDays(1))
 		{
 			String skip = skipKind(in, d);
-			if (in.done.contains(d))
+			if (in.done.contains(d) && !(legacy(in, d) && skip != null)) // call 1: a legacy weekend done day is plain rest
 			{
 				int[] r = resolve(block, run, held, o);
 				run = r[0]; held = r[1]; sinceEarn = r[0] == 0 ? 0 : sinceEarn;
@@ -114,6 +116,7 @@ public final class StreakCalc
 		run = r[0]; held = r[1];
 		o.streak = run;
 		o.best = best;
+		o.first = first;
 		o.protectors = held;
 		o.nextMilestone = nextMilestone(best);
 		if (!todayDone)
@@ -229,10 +232,12 @@ public final class StreakCalc
 		if (s == null)
 		{
 			String skip = skipKind(in, d);
-			s = d.isAfter(in.today) ? "future" : skip != null ? skip : "missed";
+			boolean beforeFirst = o.first == null || d.isBefore(o.first);
+			s = d.isAfter(in.today) ? "future" : skip != null ? skip : beforeFirst ? "norun" : "missed";
 		}
 		int[] p = in.progress.get(d);
-		return "missed".equals(s) && p != null && p[0] > 0 ? "partial" : s;
+		boolean tried = p != null && p[0] > 0;
+		return "norun".equals(s) ? (tried ? "partial" : "rest") : "missed".equals(s) && tried ? "partial" : s;
 	}
 
 	/** Mon..Sun of in.today: {date, state, answered, total} (same shape as the legacy streakweek). */
@@ -315,7 +320,7 @@ public final class StreakCalc
 	public static int[] pauseLimits(Map<String, int[]> inPolicy, Collection<String> inJobroles, int inOrgMax, int inOrgYear)
 	{
 		int max = inOrgMax, year = inOrgYear;
-		for (String r : inJobroles)
+		for (String r : inJobroles == null ? java.util.Collections.<String>emptyList() : inJobroles)
 		{
 			int[] p = inPolicy == null ? null : inPolicy.get(r);
 			if (p != null)
@@ -343,18 +348,27 @@ public final class StreakCalc
 		{
 			return "too_long";
 		}
-		long used = 0;
 		for (Pause p : in.pauses)
 		{
 			if (!p.from.isAfter(to) && !p.to.isBefore(from))
 			{
 				return "overlap";
 			}
-			// ponytail: days of other pauses inside from's calendar year; a pause crossing New Year counts fully against from's year
-			LocalDate a = p.from.getYear() < from.getYear() ? LocalDate.of(from.getYear(), 1, 1) : p.from;
-			LocalDate b = p.to.getYear() > from.getYear() ? LocalDate.of(from.getYear(), 12, 31) : p.to;
-			used += b.isBefore(a) ? 0 : ChronoUnit.DAYS.between(a, b) + 1;
 		}
-		return inLimits[1] > 0 && used + days > inLimits[1] ? "year_limit" : null;
+		// ponytail: the new pause counts fully against from's year even when it crosses New Year
+		return inLimits[1] > 0 && pausedDaysIn(in.pauses, from.getYear()) + days > inLimits[1] ? "year_limit" : null;
+	}
+
+	/** Days of inPauses inside calendar year inYear (each pause clipped to the year). */
+	public static int pausedDaysIn(List<Pause> inPauses, int inYear)
+	{
+		long n = 0;
+		for (Pause p : inPauses)
+		{
+			LocalDate a = p.from.getYear() < inYear ? LocalDate.of(inYear, 1, 1) : p.from;
+			LocalDate b = p.to.getYear() > inYear ? LocalDate.of(inYear, 12, 31) : p.to;
+			n += b.isBefore(a) ? 0 : ChronoUnit.DAYS.between(a, b) + 1;
+		}
+		return (int) n;
 	}
 }
