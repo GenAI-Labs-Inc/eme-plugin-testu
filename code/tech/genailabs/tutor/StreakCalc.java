@@ -259,6 +259,34 @@ public final class StreakCalc
 		return week;
 	}
 
+	/**
+	 * A week()/month() state in the vocabulary apps before streakinfo.week know: today meant "nothing answered yet" (now pending),
+	 * and rest was the only skip kind.
+	 */
+	public static String legacyState(String inState)
+	{
+		switch (String.valueOf(inState))
+		{
+			case "today": return "done";
+			case "pending": return "today";
+			case "paused": case "shiftrest": case "protected": return "rest";
+			default: return inState;
+		}
+	}
+
+	/** Copy of week() with legacyState applied: state.json streakweek for old apps. */
+	public static JSONArray legacyWeek(JSONArray inWeek)
+	{
+		JSONArray out = new JSONArray();
+		for (Object o : inWeek)
+		{
+			JSONObject j = new JSONObject((JSONObject) o);
+			j.put("state", legacyState((String) j.get("state")));
+			out.add(j);
+		}
+		return out;
+	}
+
 	/** {date, state} for each day of inMonth. */
 	public static JSONArray month(Out o, In in, YearMonth inMonth)
 	{

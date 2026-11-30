@@ -203,6 +203,19 @@ public class StreakCalcCheck
 
 		check("pauseLimitsNullRoles", Arrays.equals(StreakCalc.pauseLimits(policy, null, 14, 30), new int[] {14, 30}));
 
+		// Old apps read streakweek in the legacy vocabulary (today = nothing answered yet); new states fold into rest.
+		String[][] legacy = {{"done", "done"}, {"today", "done"}, {"pending", "today"}, {"partial", "partial"}, {"missed", "missed"},
+			{"future", "future"}, {"rest", "rest"}, {"paused", "rest"}, {"shiftrest", "rest"}, {"protected", "rest"}};
+		boolean allLegacy = true;
+		for (String[] p : legacy) allLegacy &= p[1].equals(StreakCalc.legacyState(p[0]));
+		check("legacyState", allLegacy);
+		in = in("2026-11-25");
+		in.progress.put(d("2026-11-24"), new int[] {3, 6});
+		w = StreakCalc.week(StreakCalc.compute(in), in);
+		JSONArray lw = StreakCalc.legacyWeek(w);
+		check("legacyWeek", lw.size() == 7 && "today".equals(((JSONObject) lw.get(3)).get("state")) && "pending".equals(((JSONObject) w.get(3)).get("state"))
+			&& Long.valueOf(3).equals(((Number) ((JSONObject) lw.get(1)).get("answered")).longValue()) && "2026-11-24".equals(((JSONObject) lw.get(1)).get("date")));
+
 		if (failures > 0)
 		{
 			System.out.println("StreakCalcCheck: " + failures + " failure(s)");

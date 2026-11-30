@@ -86,13 +86,17 @@ public class TestULearningModule extends TestUBaseModule
 		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
 		resp.put("secondsperquestion", engine.secondsPerQuestion());
 		resp.put("learnsize", LearningEngine.sizeSetting(engine.setting("testu_learn_size"), 6, 1, 30));
+		resp.put("improvesize", LearningEngine.sizeSetting(engine.setting("testu_improve_size"), 10, 1, 30));
 		// Daily Challenge streak (StreakCalc) and badges: one dailychallengeset query over all history, attempts already loaded.
 		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
 		StreakCalc.In sin = streakInput(engine, getMediaArchive(inReq), user.getId(), today, learner.attempts, null);
 		StreakCalc.Out so = streakFor(engine, getMediaArchive(inReq), user.getId(), sin);
 		resp.put("streak", so.streak); // old apps read streak and streakweek
-		resp.put("streakweek", StreakCalc.week(so, sin));
-		resp.put("streakinfo", streakInfo(engine, getMediaArchive(inReq), user.getId(), sin, so));
+		JSONArray week = StreakCalc.week(so, sin);
+		resp.put("streakweek", StreakCalc.legacyWeek(week)); // legacy vocabulary: old apps
+		JSONObject info = streakInfo(engine, getMediaArchive(inReq), user.getId(), sin, so);
+		info.put("week", week); // new vocabulary (pending, today = done today, shiftrest, paused, protected)
+		resp.put("streakinfo", info);
 		addHistories(getMediaArchive(inReq), content, learner, topics, user.getId(), zone, today);
 		resp.put("area", AreaMetric.stateFor(engine, getMediaArchive(inReq), urec, learner, today, PEER_K));
 		resp.put("badges", badgesFor(engine, getMediaArchive(inReq), user.getId(), sin, so, subtopic, competent, expert,

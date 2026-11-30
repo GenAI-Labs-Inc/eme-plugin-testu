@@ -222,8 +222,10 @@ def day_state(d):
     return must("streak.json", streak_month(f"{d:%Y-%m}"))["days"][d.day - 1]["state"]
 
 
-def week_state(st, d):
-    return next(w["state"] for w in st["streakweek"] if w["date"] == ymd(d))
+def week_state(st, d, key=None):
+    """New vocabulary from streakinfo.week; key="streakweek" reads the legacy array old apps get."""
+    rows = st["streakweek"] if key == "streakweek" else st["streakinfo"]["week"]
+    return next(w["state"] for w in rows if w["date"] == ymd(d))
 
 
 def badge(st, bid):
@@ -292,7 +294,8 @@ try:
     st = state()
     ok("state.json streak fields", isinstance(st["streak"], int) and len(st["streakweek"]) == 7
        and all({"date", "state", "answered", "total"} <= set(w) for w in st["streakweek"])
-       and "best" in st["streakinfo"] and "protectorsmax" in st["streakinfo"] and all(k in st["streakinfo"] for k in ("pause", "shift", "catchup")), st)
+       and "best" in st["streakinfo"] and "protectorsmax" in st["streakinfo"] and all(k in st["streakinfo"] for k in ("pause", "shift", "catchup"))
+       and len(st["streakinfo"]["week"]) == 7 and isinstance(st.get("improvesize"), int), st)
     r = pause_post(action="create", **{"from": ymd(t0), "to": ymd(t0 + datetime.timedelta(days=14))})
     ok("pause create 15 days: 409 too_long (max 14)", r[0] == 409 and r[1].get("error") == "too_long", r)
     r = pause_post(action="create", **{"from": ymd(t0), "to": ymd(t0 + datetime.timedelta(days=2)), "reason": "vacation"})
@@ -300,6 +303,7 @@ try:
     ok("pause create today..today+2: 200 with an id", r[0] == 200 and p1, r)
     st = state()
     ok("state.json pausedtoday and today paused", st["streakinfo"]["pausedtoday"] is True and week_state(st, t0) == "paused", (st["streakinfo"], st["streakweek"]))
+    ok("state.json legacy streakweek shows the paused day as rest (old apps)", week_state(st, t0, "streakweek") == "rest", st["streakweek"])
     ok("streak.json today paused", day_state(t0) == "paused")
     r = pause_post(action="create", **{"from": ymd(t0 + datetime.timedelta(days=1)), "to": ymd(t0 + datetime.timedelta(days=3))})
     ok("pause overlapping the first: 409 overlap", r[0] == 409 and r[1].get("error") == "overlap", r)

@@ -34,6 +34,14 @@ public class AreaMetricCheck
 		LearningEngine.Learner l = new LearningEngine.Learner();
 		l.primaryjobrole = "geologo";
 		check("areaLearnerWins", "geologo".equals(AreaMetric.areaOf(u, l)));
+		check("countsLearner", AreaMetric.countsInArea("u1", u));
+		check("skipsAgentId", !AreaMetric.countsInArea("agent", u));
+		BaseData x = new BaseData(); x.setValue("role", "agent");
+		check("skipsAgentRole", !AreaMetric.countsInArea("u2", x));
+		x = new BaseData(); x.setValue("internal", "true");
+		check("skipsInternal", !AreaMetric.countsInArea("u3", x));
+		x = new BaseData(); x.setValue("enabled", "false");
+		check("skipsDisabled", !AreaMetric.countsInArea("u4", x));
 
 		// metDays: Mon 2026-11-23 .. Sun 11-29; rest = Sat/Sun
 		StreakCalc.In in = new StreakCalc.In();

@@ -135,6 +135,12 @@ public final class AreaMetric
 		return r != null && r[0] - 1 >= inPeerK && r[2] >= goal && metDays(sin, prev, prev.plusDays(6));
 	}
 
+	/** Same population as every other peer/analytics number: no agent (id or role), disabled or internal account. */
+	public static boolean countsInArea(String inId, Data inUser)
+	{
+		return !"agent".equals(inUser.get("role")) && TestUAnalyticsModule.countsAsPerson(inId, inUser);
+	}
+
 	/** Saves this week's areaweek row per area for every active learner. Run by computemastery when testu_areacompare is true. */
 	public static void recomputeWeek(MediaArchive archive, Date inNow)
 	{
@@ -159,7 +165,7 @@ public final class AreaMetric
 		for (String uid : active)
 		{
 			Data u = (Data) archive.getSearcher("user").searchById(uid);
-			if (u == null)
+			if (u == null || !countsInArea(uid, u))
 			{
 				continue;
 			}
