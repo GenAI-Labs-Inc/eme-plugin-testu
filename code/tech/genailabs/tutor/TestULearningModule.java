@@ -41,11 +41,13 @@ public class TestULearningModule extends TestUBaseModule
 		}
 		java.util.Map<String, JSONObject> unlocks = engine.subtopicStates(content, learner);
 		JSONArray topics = new JSONArray();
-		boolean subtopic = false, passed = false;
+		boolean subtopic = false, passed = false, competent = false, expert = false;
 		for (LearningEngine.Topic t : content.topics.values())
 		{
 			JSONObject ts = engine.topicState(t, learner, unlocks); // every topic: the badges look at all of them
 			passed |= Boolean.TRUE.equals(ts.get("meetsrequirement"));
+			competent |= LearningEngine.levelIndex((String) ts.get("band")) >= LearningEngine.levelIndex("competent");
+			expert |= LearningEngine.levelIndex((String) ts.get("band")) >= LearningEngine.levelIndex("expert");
 			for (Object so : (JSONArray) ts.get("sections"))
 			{
 				subtopic |= LearningEngine.levelIndex((String) ((JSONObject) so).get("band")) >= LearningEngine.levelIndex("competent");
@@ -92,17 +94,9 @@ public class TestULearningModule extends TestUBaseModule
 		resp.put("streakweek", StreakCalc.week(so, sin));
 		resp.put("streakinfo", streakInfo(engine, getMediaArchive(inReq), user.getId(), sin, so));
 		addHistories(getMediaArchive(inReq), content, learner, topics, user.getId(), zone, today);
-		int best = so.best;
-		Object[][] earned = {{"first", !sin.done.isEmpty()}, {"streak3", best >= 3}, {"streak5", best >= 5}, {"subtopic", subtopic},
-			{"fix", fixedConfidentMistake(learner.attempts)}, {"passed", passed}};
-		JSONArray badges = new JSONArray();
-		for (Object[] b : earned)
-		{
-			JSONObject row = new JSONObject();
-			row.put("id", b[0]); row.put("earned", b[1]);
-			badges.add(row);
-		}
-		resp.put("badges", badges);
+		// ponytail: area is false until Task 8 wires areaweek
+		resp.put("badges", badgesFor(engine, getMediaArchive(inReq), user.getId(), sin, so, subtopic, competent, expert,
+			fixedConfidentMistake(learner.attempts), passed, false));
 		resp.put("now", LearningEngine.iso(now));
 		reply(inReq, resp);
 	}
@@ -3152,6 +3146,98 @@ public class TestULearningModule extends TestUBaseModule
 			}
 		}
 		return o;
+	}
+
+	/**
+	 * Stored badges: load the learner's learnerbadge rows, create the ones earned now and missing (create-only, under WRITE_LOCK; a
+	 * documented read-write), and return Badges.view. A learner with no rows yet is backfilled: earnedNow plus streak5 when the OLD
+	 * workday rule gives a best of 5+, earnedat now, evidence {"backfill":true}, celebrated true (no celebration for old wins).
+	 * testu_badges_off only hides in the view.
+	 */
+	protected JSONArray badgesFor(LearningEngine engine, MediaArchive archive, String inUserid, StreakCalc.In sin, StreakCalc.Out so,
+			boolean inSubtopic, boolean inCompetent, boolean inExpert, boolean inFix, boolean inPassed, boolean inArea)
+	{
+		java.util.Map<String, JSONObject> stored = new java.util.HashMap<>();
+		for (Object o : archive.query("learnerbadge").exact("user", inUserid).search())
+		{
+			badgeStored(stored, (Data) o);
+		}
+		boolean backfill = stored.isEmpty();
+		Set<String> now = Badges.earnedNow(so.best, !sin.done.isEmpty(), inSubtopic, inCompetent, inExpert, inFix, inPassed, inArea);
+		if (backfill && Badges.legacyBest(sin.done) >= 5)
+		{
+			now = new java.util.HashSet<>(now);
+			now.add("streak5");
+		}
+		List<String> create = Badges.toCreate(now, stored.keySet());
+		if (!create.isEmpty())
+		{
+			Searcher s = archive.getSearcher("learnerbadge");
+			synchronized (LearningEngine.WRITE_LOCK)
+			{
+				for (String id : create)
+				{
+					Data d = (Data) s.searchById(inUserid + "_" + id);
+					if (d == null)
+					{
+						d = s.createNewData();
+						d.setId(inUserid + "_" + id);
+						d.setValue("user", inUserid);
+						d.setValue("badgeid", id);
+						d.setValue("earnedat", new Date());
+						d.setValue("evidence", backfill ? "{\"backfill\":true}" : "{}");
+						d.setValue("celebrated", backfill);
+						s.saveData(d, null);
+					}
+					badgeStored(stored, d);
+				}
+			}
+		}
+		return Badges.view(stored, Badges.parseOff(engine.setting("testu_badges_off")));
+	}
+
+	private static void badgeStored(java.util.Map<String, JSONObject> outStored, Data inRow)
+	{
+		JSONObject j = new JSONObject();
+		Date at = org.openedit.util.DateStorageUtil.getStorageUtil().parseFromObject(inRow.getValue("earnedat"));
+		j.put("earnedat", at == null ? null : LearningEngine.iso(at));
+		j.put("celebrated", Boolean.valueOf(Boolean.parseBoolean(inRow.get("celebrated"))));
+		outStored.put(inRow.get("badgeid"), j);
+	}
+
+	/** badgeseen.json POST id = a badge id: sets celebrated on the caller's own row; 404 unknown_badge when they have none. */
+	public void badgeseen(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		if (inReq.getRequest() == null || !"POST".equalsIgnoreCase(inReq.getRequest().getMethod()))
+		{
+			fail(inReq, 405, "post_required");
+			return;
+		}
+		Searcher s = getMediaArchive(inReq).getSearcher("learnerbadge");
+		String id = param(inReq, "id");
+		synchronized (LearningEngine.WRITE_LOCK)
+		{
+			Data d = id == null || !Badges.CATALOG.contains(id) ? null : (Data) s.searchById(user.getId() + "_" + id);
+			if (d == null)
+			{
+				fail(inReq, 404, "unknown_badge");
+				return;
+			}
+			if (!Boolean.parseBoolean(d.get("celebrated")))
+			{
+				d.setValue("celebrated", true);
+				s.saveData(d, null);
+			}
+		}
+		JSONObject resp = new JSONObject();
+		resp.put("ok", Boolean.TRUE);
+		resp.put("id", id);
+		reply(inReq, resp);
 	}
 
 	/** state.json streakinfo. */
