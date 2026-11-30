@@ -82,6 +82,8 @@ public class TestULearningModule extends TestUBaseModule
 		resp.put("stats", learnerStats(getMediaArchive(inReq), user.getId(), zone));
 		String display = engine.setting("testu_masterydisplay");
 		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
+		resp.put("secondsperquestion", engine.secondsPerQuestion());
+		resp.put("learnsize", LearningEngine.sizeSetting(engine.setting("testu_learn_size"), 6, 1, 30));
 		// Daily Challenge streak and badges: one dailychallengeset query over all history, attempts already loaded.
 		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
 		java.time.LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
@@ -263,12 +265,13 @@ public class TestULearningModule extends TestUBaseModule
 				return;
 			}
 			JSONObject learn = LearningEngine.learnNext(topic, section, learner, unlocks);
-			// Optional cap (the onboarding's first session asks for 3); the engine's order is kept.
+			// Cap: an explicit size wins (the onboarding's first session asks for 3); otherwise the testu_learn_size setting. The engine's order is kept.
 			String sizeParam = param(inReq, "size");
 			JSONArray learnItems = (JSONArray) learn.get("items");
-			if (sizeParam != null && learnItems != null)
+			if (learnItems != null)
 			{
-				int cap = Math.max(1, Math.min(100, LearningEngine.intOr(sizeParam, learnItems.size())));
+				int cap = sizeParam != null ? Math.max(1, Math.min(100, LearningEngine.intOr(sizeParam, learnItems.size())))
+					: LearningEngine.sizeSetting(engine.setting("testu_learn_size"), 6, 1, 30);
 				while (learnItems.size() > cap)
 				{
 					learnItems.remove(learnItems.size() - 1);
@@ -280,7 +283,7 @@ public class TestULearningModule extends TestUBaseModule
 			}
 			return;
 		}
-		int size = Math.max(1, Math.min(100, LearningEngine.intOr(param(inReq, "size"), 10)));
+		int size = Math.max(1, Math.min(100, LearningEngine.intOr(param(inReq, "size"), LearningEngine.sizeSetting(engine.setting("testu_improve_size"), 10, 1, 30))));
 		JSONObject improve = engine.improveNext(topic, section, learner, size);
 		if (improve == null)
 		{

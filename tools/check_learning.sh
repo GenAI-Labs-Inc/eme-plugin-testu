@@ -495,10 +495,10 @@ try:
     finally:
         setting("testu_timezone", prev_tz)
 
-    # ------------------------------------------------------------ Daily Challenge size settings: invalid -> defaults 5 / 20 + reason
+    # ------------------------------------------------------------ Daily Challenge size settings: invalid -> defaults 1 / 15 + reason
     prev_min, prev_max = (es_doc("catalogsettings", "testu_dailychallenge_min") or {}).get("value"), (es_doc("catalogsettings", "testu_dailychallenge_max") or {}).get("value")
     try:
-        for mn, mx, reason, emin, emax in (("0", "20", "min_below_1", 5, 20), ("10", "5", "max_below_min", 5, 20), ("5", "51", "above_safe_max", 5, 20), ("1", "50", None, 1, 50), ("3", "3", None, 3, 3)):
+        for mn, mx, reason, emin, emax in (("0", "20", "min_below_1", 1, 15), ("10", "5", "max_below_min", 1, 15), ("5", "51", "above_safe_max", 1, 15), ("1", "50", None, 1, 50), ("3", "3", None, 3, 3)):
             setting("testu_dailychallenge_min", mn)
             setting("testu_dailychallenge_max", mx)
             reset_dc()

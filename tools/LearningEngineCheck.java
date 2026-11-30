@@ -459,11 +459,18 @@ public class LearningEngineCheck
 		ok("legacy answer stays in the new bucket", "new".equals(bucketOf(build(c, leg), "t1q1")), "");
 
 		// Daily Challenge sizes: min >= 1, max >= min, both <= safe max; invalid -> defaults + reason
-		ok("dc sizes blank -> 5/20 valid", java.util.Arrays.equals(LearningEngine.dcSizes(null, ""), new Object[] {5, 20, null}), java.util.Arrays.toString(LearningEngine.dcSizes(null, "")));
-		ok("dc sizes 0/20 -> defaults, min_below_1", java.util.Arrays.equals(LearningEngine.dcSizes("0", "20"), new Object[] {5, 20, "min_below_1"}), "");
-		ok("dc sizes 10/5 -> defaults, max_below_min", java.util.Arrays.equals(LearningEngine.dcSizes("10", "5"), new Object[] {5, 20, "max_below_min"}), "");
-		ok("dc sizes 5/51 -> defaults, above_safe_max (" + LearningEngine.DC_SAFE_MAX + ")", java.util.Arrays.equals(LearningEngine.dcSizes("5", "51"), new Object[] {5, 20, "above_safe_max"}), "");
+		ok("dc sizes blank -> 1/15 valid", java.util.Arrays.equals(LearningEngine.dcSizes(null, ""), new Object[] {1, 15, null}), java.util.Arrays.toString(LearningEngine.dcSizes(null, "")));
+		ok("dc sizes 0/20 -> defaults, min_below_1", java.util.Arrays.equals(LearningEngine.dcSizes("0", "20"), new Object[] {1, 15, "min_below_1"}), "");
+		ok("dc sizes 10/5 -> defaults, max_below_min", java.util.Arrays.equals(LearningEngine.dcSizes("10", "5"), new Object[] {1, 15, "max_below_min"}), "");
+		ok("dc sizes 5/51 -> defaults, above_safe_max (" + LearningEngine.DC_SAFE_MAX + ")", java.util.Arrays.equals(LearningEngine.dcSizes("5", "51"), new Object[] {1, 15, "above_safe_max"}), "");
 		ok("dc sizes 1/50 and 3/3 kept", java.util.Arrays.equals(LearningEngine.dcSizes("1", "50"), new Object[] {1, 50, null}) && java.util.Arrays.equals(LearningEngine.dcSizes("3", "3"), new Object[] {3, 3, null}), "");
+		ok("dc sizes null/null -> {1,15,null}", java.util.Arrays.equals(LearningEngine.dcSizes(null, null), new Object[] {1, 15, null}), "");
+		ok("dc sizes 1/1 kept", java.util.Arrays.equals(LearningEngine.dcSizes("1", "1"), new Object[] {1, 1, null}), "");
+		ok("sizeSetting null -> default", LearningEngine.sizeSetting(null, 6, 1, 30) == 6, "");
+		ok("sizeSetting 12 kept", LearningEngine.sizeSetting("12", 6, 1, 30) == 12, "");
+		ok("sizeSetting 0 -> default", LearningEngine.sizeSetting("0", 6, 1, 30) == 6, "");
+		ok("sizeSetting 31 -> default", LearningEngine.sizeSetting("31", 6, 1, 30) == 6, "");
+		ok("sizeSetting unparsable -> default", LearningEngine.sizeSetting("x", 10, 1, 30) == 10, "");
 
 		// challenge day: org-local date of the instant; one id rule
 		Date instant = Date.from(java.time.Instant.parse("2026-09-15T03:30:00Z"));

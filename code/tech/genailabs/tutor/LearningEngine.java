@@ -3172,7 +3172,25 @@ public class LearningEngine
 		return next("improve", items.isEmpty(), items);
 	}
 
-	public static final int DC_DEFAULT_MIN = 5, DC_DEFAULT_MAX = 20, DC_SAFE_MAX = 50;
+	public static final int DC_DEFAULT_MIN = 1, DC_DEFAULT_MAX = 15, DC_SAFE_MAX = 50;
+
+	/** A size setting: inValue when it parses and lies in [inLo, inHi]; otherwise (blank, unparsable, out of range) inDefault. */
+	public static int sizeSetting(String inValue, int inDefault, int inLo, int inHi)
+	{
+		int v = intOr(inValue, inDefault);
+		return v < inLo || v > inHi ? inDefault : v;
+	}
+
+	/** Seconds one question takes per mode, for the per-session minute estimate: testu_seconds_<mode>, valid 10-600. */
+	public JSONObject secondsPerQuestion()
+	{
+		JSONObject o = new JSONObject();
+		o.put("learn", sizeSetting(setting("testu_seconds_learn"), 90, 10, 600));
+		o.put("improve", sizeSetting(setting("testu_seconds_improve"), 60, 10, 600));
+		o.put("dailychallenge", sizeSetting(setting("testu_seconds_dailychallenge"), 60, 10, 600));
+		o.put("evaluation", sizeSetting(setting("testu_seconds_evaluation"), 50, 10, 600));
+		return o;
+	}
 
 	/**
 	 * Org timezone for the challenge day: catalog setting testu_timezone (IANA id, e.g. America/Lima). Missing or invalid = UTC.
@@ -3213,7 +3231,7 @@ public class LearningEngine
 		return inUserid + "_" + inDate.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
 	}
 
-	/** {min, max, reason}: min >= 1, max >= min, both <= DC_SAFE_MAX; otherwise defaults 5 / 20 and the reason. */
+	/** {min, max, reason}: min >= 1, max >= min, both <= DC_SAFE_MAX; otherwise defaults 1 / 15 and the reason. */
 	public static Object[] dcSizes(String inMin, String inMax)
 	{
 		int min = intOr(inMin, DC_DEFAULT_MIN);
