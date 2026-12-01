@@ -86,6 +86,7 @@ public class LearningEngine
 		public Integer position;
 		public String profile, profilename, previoustopic, afterfinish = "keep", assignedlevel;
 		public boolean mandatory, requiresprevious, locked, finished, removed;
+		public boolean critical; // entitytopic.critical, admin-only flag: readiness scope "critical"
 		// Evaluation Mode: the topic's current blueprint (null before loadContent / in pure fixtures = not configured), whether the
 		// learner's merged profile row requires the pass, and the evaluation-reserved questions (outside the learning sequence).
 		public Blueprint blueprint;
@@ -234,6 +235,7 @@ public class LearningEngine
 			topic.requiredlevel = effective[1];
 			topic.policyreason = effective[2];
 			topic.policyversion = policy == null ? 0 : intOr(policy.get("policyversion"), 0);
+			topic.critical = "true".equals(td.get("critical"));
 			topic.blueprint = blueprintOf(blueprints.get(topic.id), topic.id);
 			// Blank = org default. eMe stores a cleared number field as 0, so <= 0 also means "no override".
 			// The resulting pair must still satisfy 1 <= competentmin < expertmin <= 100, else the org pair is used.
@@ -3923,7 +3925,8 @@ public class LearningEngine
 		o.put("expertevidence", evidence(m));
 		Forgetting.Settings fs = Forgetting.settings(this::setting);
 		putToday(o, t.questions, m, l, t.competentmin, t.expertmin, required, fs.margin);
-		o.put("forgettingk", l.speeds == null ? null : Double.valueOf(Math.round(100 * l.speeds.of(t.id)) / 100.0));
+		o.put("forgettingk", forgettingK(l, t));
+		o.put("critical", t.critical);
 		o.put("position", t.position);
 		o.put("profile", t.profile);
 		o.put("profilename", t.profilename);
@@ -3994,6 +3997,27 @@ public class LearningEngine
 		o.put("percenttoday", pt);
 		o.put("bandtoday", m.band == null ? null : pt >= inExpertmin ? "expert" : pt >= inCompetentmin ? "competent" : "beginner");
 		o.put("freshness", Forgetting.freshness(pt, m.band, inRequired, inCompetentmin, inExpertmin, inMargin));
+	}
+
+	private static Double forgettingK(Learner l, Topic t)
+	{
+		return l.speeds == null ? null : Double.valueOf(Math.round(100 * l.speeds.of(t.id)) / 100.0);
+	}
+
+	/** Stores putToday's values plus forgettingk on a tutormastery / tutormasteryday row. */
+	private static void setToday(Data inRow, Collection<Question> inScope, Mastery m, Learner l, Topic t, String inRequired, int inMargin)
+	{
+		JSONObject o = new JSONObject();
+		putToday(o, inScope, m, l, t.competentmin, t.expertmin, inRequired, inMargin);
+		inRow.setValue("percenttoday", o.get("percenttoday"));
+		inRow.setValue("bandtoday", o.get("bandtoday"));
+		inRow.setValue("freshness", o.get("freshness"));
+		inRow.setValue("forgettingk", forgettingK(l, t));
+	}
+
+	private Collection<String> jobrolesOfUser(String inUserid)
+	{
+		return jobrolesOf((Data) fieldArchive.getSearcher("user").searchById(inUserid));
 	}
 
 	private static JSONObject evidence(Mastery m)
@@ -4101,16 +4125,20 @@ public class LearningEngine
 		}
 		Searcher searcher = fieldArchive.getSearcher("tutormastery");
 		Date now = new Date();
+		int margin = Forgetting.settings(this::setting).margin;
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())
 		{
 			Learner l = learner(e.getKey(), e.getValue());
+			l.jobroles = jobrolesOfUser(l.userid);
+			annotate(c, l, now);
 			for (Topic t : c.topics.values())
 			{
+				String required = requiredLevel(t.id, l.jobroles); // sections store their topic's required level
 				for (Section s : t.sections)
 				{
-					Data row = masteryRow(searcher, l.userid + "_" + s.id, s.questions, l, t, now);
+					Data row = masteryRow(searcher, l.userid + "_" + s.id, s.questions, l, t, now, required, margin);
 					if (row != null)
 					{
 						row.setValue("componentsection", s.id);
@@ -4119,7 +4147,7 @@ public class LearningEngine
 						keep.add(row.getId());
 					}
 				}
-				Data row = masteryRow(searcher, l.userid + "_topic_" + t.id, t.questions, l, t, now);
+				Data row = masteryRow(searcher, l.userid + "_topic_" + t.id, t.questions, l, t, now, required, margin);
 				if (row != null)
 				{
 					tosave.add(row);
@@ -4161,6 +4189,10 @@ public class LearningEngine
 	{
 		Searcher searcher = fieldArchive.getSearcher("tutormasteryday");
 		SimpleDateFormat dayKey = new SimpleDateFormat("yyyyMMdd");
+		ZoneId zone = (ZoneId) orgZone()[0];
+		java.time.LocalDate today = java.time.LocalDate.now(zone);
+		Date nowDate = new Date();
+		int margin = Forgetting.settings(this::setting).margin;
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())
@@ -4194,6 +4226,13 @@ public class LearningEngine
 					continue;
 				}
 				Learner upto = learner(e.getKey(), sorted.subList(0, i + 1));
+				// Level today / freshness only on the row of today's org-local day; other days keep what they hold (no backfill).
+				boolean isToday = a.at.toInstant().atZone(zone).toLocalDate().equals(today);
+				if (isToday)
+				{
+					upto.jobroles = jobrolesOfUser(e.getKey());
+					annotate(c, upto, nowDate);
+				}
 				for (String topicid : touched)
 				{
 					Topic t = c.topics.get(topicid);
@@ -4220,6 +4259,10 @@ public class LearningEngine
 					row.setValue("day", a.at);
 					row.setValue("level", m.band);
 					row.setValue("masterypercent", m.percent);
+					if (isToday)
+					{
+						setToday(row, t.questions, m, upto, t, requiredLevel(topicid, upto.jobroles), margin);
+					}
 					tosave.add(row);
 					keep.add(id);
 				}
@@ -4246,7 +4289,7 @@ public class LearningEngine
 		return tosave.size();
 	}
 
-	private Data masteryRow(Searcher inSearcher, String inId, List<Question> inScope, Learner l, Topic t, Date inNow)
+	private Data masteryRow(Searcher inSearcher, String inId, List<Question> inScope, Learner l, Topic t, Date inNow, String inRequired, int inMargin)
 	{
 		Set<String> ids = ids(inScope);
 		int attempts = 0, correct = 0, cc = 0, cw = 0, uc = 0, uw = 0, answered = 0, mastered = 0;
@@ -4313,6 +4356,7 @@ public class LearningEngine
 		row.setValue("masterypercent", m.percent);
 		row.setValue("band", m.band);
 		row.setValue("level", m.band);
+		setToday(row, inScope, m, l, t, inRequired, inMargin);
 		row.setValue("lastactivity", last);
 		row.setValue("computedat", inNow);
 		return row;
