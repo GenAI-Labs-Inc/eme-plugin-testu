@@ -248,6 +248,10 @@ public class ForgettingCheck
 		ok("alertsOff never action", "review".equals(Forgetting.upkeep(fc2(), ret, today, true, set("off", "required"))[0]), "");
 		ok("scopeCritical non-critical -> null", Forgetting.upkeep(tf("al_dia", "competent", "competent", false), null, today, false, set("noshow", "critical")) == null, "");
 		ok("scopeCritical critical -> ok", up(tf("al_dia", "competent", "competent", true), null, today, false, "noshow", "critical", "ok", null), "");
+		Forgetting.TopicFacts fcb = tf("conviene_repasar", "beginner", "competent", true);
+		fcb.unresolvedHciSinceReturn = true;
+		ok("cBelowRequired", up(fcb, ret, today, false, "confirmed", "required", "action", "c"), "");
+		ok("cBelowRequired, alerts off -> null", Forgetting.upkeep(fcb, ret, today, false, set("off", "required")) == null, "");
 		ok("noRequiredNoUpkeep", Forgetting.upkeep(tf("al_dia", "competent", null, true), null, today, false, set("all", "required")) == null, "");
 
 		if (failures > 0)

@@ -281,7 +281,7 @@ public final class Forgetting
 	/**
 	 * Upkeep of one topic (spec section 6): {upkeep, reason}, upkeep "ok" | "review" | "action", reason "a" | "b" | "c" | "d" |
 	 * "freshness" | null; null (no upkeep) when the topic has no required level, is outside the scope, or the learner is below the
-	 * required level without rule (a) (requiredgaps covers that). Precedence a > c > b > d > review > ok; alert levels gate the rules:
+	 * required level without rule (a) or (c) (requiredgaps covers that). Precedence a > c > b > d > review > ok; alert levels gate the rules:
 	 * confirmed a, c; noshow adds b; all adds d; off never gives action.
 	 */
 	public static String[] upkeep(TopicFacts f, LocalDate inReturn, LocalDate inToday, boolean inWorkTomorrow, Settings s)
@@ -292,16 +292,20 @@ public final class Forgetting
 		}
 		int lvl = Math.max(0, java.util.Arrays.asList("off", "confirmed", "noshow", "all").indexOf(s.alerts));
 		boolean below = LearningEngine.levelIndex(f.band) < LearningEngine.levelIndex(f.required);
-		if (below)
+		if (below && lvl >= 1 && f.wrongSinceReturn)
 		{
-			return lvl >= 1 && f.wrongSinceReturn ? new String[] { "action", "a" } : null;
+			return new String[] { "action", "a" };
 		}
-		boolean reviewDone = f.catchupFinished || "al_dia".equals(f.freshness);
-		boolean necesita = "necesita_repaso".equals(f.freshness);
-		if (lvl >= 1 && f.critical && f.unresolvedHciSinceReturn)
+		if (lvl >= 1 && f.critical && f.unresolvedHciSinceReturn) // safety alert: fires at any band
 		{
 			return new String[] { "action", "c" };
 		}
+		if (below)
+		{
+			return null; // requiredgaps covers it
+		}
+		boolean reviewDone = f.catchupFinished || "al_dia".equals(f.freshness);
+		boolean necesita = "necesita_repaso".equals(f.freshness);
 		if (lvl >= 2 && inReturn != null && ChronoUnit.DAYS.between(inReturn, inToday) >= s.graceDays && !reviewDone)
 		{
 			return new String[] { "action", "b" };
