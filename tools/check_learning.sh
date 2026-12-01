@@ -250,8 +250,15 @@ st0 = state()
 TOPICS = [t["id"] for t in st0["topics"]]
 T, T2 = TOPICS[0], TOPICS[1]
 SEQ, SECTION_OF, SECTIONS, ITEM = {}, {}, {}, {}
+TOPIC_SECTIONS = {tid: [s["id"] for s in topic_of(st0, tid)["sections"]] for tid in TOPICS}
 for tid in TOPICS:
-    items = must("learn full", nxt(mode="learn", topicid=tid, size=100))["items"]  # explicit size: learn now caps at testu_learn_size
+    # learn caps at testu_learn_size and an explicit size at 100 (topics run longer): read each subtopic (open policy on a fresh user), in order
+    items = []
+    for sid in TOPIC_SECTIONS[tid]:
+        b = must("learn full", nxt(mode="learn", topicid=tid, sectionid=sid, size=100))
+        if len(b["items"]) != b["total"]:
+            sys.exit(f"subtopic {sid} has more than 100 questions: SEQ would be truncated")
+        items += b["items"]
     SEQ[tid] = [i["questionid"] for i in items]
     for i in items:
         SECTION_OF[i["questionid"]] = i["sectionid"]
@@ -262,7 +269,6 @@ qhits = [dict(h["_source"], id=h["_id"]) for h in call(es, "POST", "/entityquest
 DIFF = {q["id"]: difficulty(q.get("mcqcognitivelevel")) for q in qhits}
 fid = lambda v: v.get("id") if isinstance(v, dict) else v
 QROW = {q["id"]: q for q in qhits}
-TOPIC_SECTIONS = {tid: [s["id"] for s in topic_of(st0, tid)["sections"]] for tid in TOPICS}
 S1, S2 = TOPIC_SECTIONS[T][0], TOPIC_SECTIONS[T][1]
 print(f"content: {', '.join(f'{t}={len(SEQ[t])}' for t in TOPICS)} questions; S1={S1} ({len(SECTIONS[S1])})")
 
@@ -462,7 +468,7 @@ try:
     before = topic_of(state(T), T)
     answer(outside, True, "confident", "")
     after = topic_of(state(T), T)
-    ln = must("learn", nxt(mode="learn", topicid=T))
+    ln = must("learn", nxt(mode="learn", topicid=T, sectionid=SECTION_OF[outside], size=100))
     ok("row without mode reads as legacy: does not advance the sequence", after["answered"] == before["answered"] and outside in [i["questionid"] for i in ln["items"]], (before["answered"], after["answered"]))
     wipe_user_rows(("tutoranswer", "dailychallengeset", "tutorexposure", "learningsession"))
 
@@ -597,7 +603,7 @@ try:
        and SECTION_OF[t["nextquestionid"]] == S1 and sec[S2]["position"] == 2, (sec[S1], sec[S2]))
     stc, body = nxt(mode="learn", topicid=T, sectionid=S2)
     ok("completion: learn next in a locked subtopic = 409 subtopic_locked", stc == 409 and body == {"ok": False, "error": "subtopic_locked"}, (stc, body))
-    ln = must("learn topic", nxt(mode="learn", topicid=T))
+    ln = must("learn topic", nxt(mode="learn", topicid=T, size=100))
     ok("completion: learn topic scope only the unlocked subtopic, lockedquestions counted, not blocked", [i["questionid"] for i in ln["items"]] == SECTIONS[S1] and ln["lockedquestions"] == len(locked_q)
        and ln["complete"] is False and ln["blocked"] is False, (ln["total"], ln["lockedquestions"]))
     xq = SECTIONS[S2][0]
@@ -819,7 +825,7 @@ try:
         it = next((i for i in d3["items"] if i["questionid"] == item["questionid"]), None)
         ok(f"dc item answered in {mode_} first: still pending, same set and total", it is not None and it["done"] is False and d3["sessionid"] == d1["sessionid"] and d3["total"] == d1["total"]
            and [i["questionid"] for i in d3["items"]] == [i["questionid"] for i in d1["items"]] and sum(i["done"] for i in d3["items"]) == 1, (mode_, it, d3["total"]))
-    ok("dc answer counts as answered for Learn (skipped there)", target not in [i["questionid"] for i in must("learn after dc", nxt(mode="learn", topicid=T))["items"]], target)
+    ok("dc answer counts as answered for Learn (skipped there)", target not in [i["questionid"] for i in must("learn after dc", nxt(mode="learn", topicid=T, sectionid=SECTION_OF[target], size=100))["items"]], target)
 
     # ------------------------------------------------------------ 0 unanswered, small fresh pool: both relaxations
     delete_rows("topicrequirement", ["lcheck-r1", "lcheck-r2", "lcheck-r3"])
