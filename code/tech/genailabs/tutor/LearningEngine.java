@@ -2687,7 +2687,13 @@ public class LearningEngine
 
 	// ---------------------------------------------------------------- selection
 
-	public static final String DC_VERSION = "dc-v0";
+	public static final String DC_VERSION = "dc-v1";
+	/** Session algorithmversion: Improve orders by predicted recall since the forgetting model (improve-v2); other modes <mode>-v1. */
+	public static String algorithmVersion(String inMode)
+	{
+		return "improve".equals(inMode) ? "improve-v2" : inMode + "-v1";
+	}
+
 	public static final long COOLDOWN_MS = 48L * 3600 * 1000;
 
 	/** 1 latest is HCI, 2 latest correct but notsure|noidea, 3 latest other incorrect, 4 everything else. */
@@ -2708,11 +2714,23 @@ public class LearningEngine
 		return a.correct ? 4 : 3;
 	}
 
-	/** Base risk (class 1 = 1.0, 2 and 3 = 0.5, 4 = 0) x recurrence 1 + 0.25 x min(incorrect learning attempts - 1, 2). */
 	public static double risk(Question q, Learner l)
 	{
+		return risk(q, l, 0.85);
+	}
+
+	/**
+	 * Base risk (class 1 = 1.0, 2 and 3 = 0.5) x recurrence 1 + 0.25 x min(incorrect learning attempts - 1, 2).
+	 * Class 4 (forgetting model): 0.5 x clamp((target - R) / target, 0, 1), R = predicted recall today (absent = 1, so 0).
+	 */
+	public static double risk(Question q, Learner l, double inTarget)
+	{
 		int cls = priorityClass(l.latest.get(q.id));
-		double base = cls == 1 ? 1.0 : cls <= 3 ? 0.5 : 0;
+		if (cls == 4)
+		{
+			return 0.5 * clamp((inTarget - recallOf(q, l)) / inTarget, 0, 1);
+		}
+		double base = cls == 1 ? 1.0 : 0.5;
 		int wrong = l.incorrectLearning.getOrDefault(q.id, 0);
 		return base * (1 + 0.25 * Math.max(0, Math.min(wrong - 1, 2)));
 	}
@@ -2736,16 +2754,35 @@ public class LearningEngine
 		}
 	}
 
-	/**
-	 * Deterministic Improve order: class asc, risk desc, required topic first, harder first when the band is >= competent,
-	 * oldest last shown, topic order, sequence position, question id.
-	 */
+	static double recallOf(Question q, Learner l)
+	{
+		return l.recall.getOrDefault(q.id, 1.0);
+	}
+
+	/** Class 4a (faded): class 4 with predicted recall below the retention target. */
+	static boolean faded(Question q, Learner l, double inTarget)
+	{
+		return priorityClass(l.latest.get(q.id)) == 4 && recallOf(q, l) < inTarget;
+	}
+
 	public static Comparator<Question> improveOrder(Learner l, Function<Question, String> inBandOf, Map<String, Boolean> inRequired)
 	{
+		return improveOrder(l, inBandOf, inRequired, 0.85);
+	}
+
+	/**
+	 * Deterministic Improve order (improve-v2 / dc-v1): class asc, class 4a (faded) before 4b, risk desc, required topic first,
+	 * harder first when the band is >= competent, predicted recall asc, oldest last shown (keeps dc-v0 when every R = 1),
+	 * topic order, sequence position, question id.
+	 */
+	public static Comparator<Question> improveOrder(Learner l, Function<Question, String> inBandOf, Map<String, Boolean> inRequired, double inTarget)
+	{
 		return Comparator.<Question> comparingInt(q -> priorityClass(l.latest.get(q.id)))
-			.thenComparing(q -> -risk(q, l))
+			.thenComparingInt(q -> faded(q, l, inTarget) ? 0 : 1)
+			.thenComparing(q -> -risk(q, l, inTarget))
 			.thenComparingInt(q -> inRequired != null && Boolean.TRUE.equals(inRequired.get(q.topicid)) ? 0 : 1)
 			.thenComparingInt(q -> levelIndex(inBandOf.apply(q)) >= 1 ? -q.weight : 0)
+			.thenComparingDouble(q -> recallOf(q, l))
 			.thenComparingLong(q -> l.lastShown.containsKey(q.id) ? l.lastShown.get(q.id).getTime() : 0L)
 			.thenComparingInt(q -> q.topicindex)
 			.thenComparingInt(q -> q.position)
@@ -2838,7 +2875,7 @@ public class LearningEngine
 		s.scopeid = inScopeid;
 		s.topic = inTopic.id;
 		s.source = inSource;
-		s.algorithmversion = s.mode + "-v1";
+		s.algorithmversion = algorithmVersion(s.mode);
 		for (Object o : items)
 		{
 			s.questions.add((String) ((Map) o).get("questionid"));
@@ -3211,7 +3248,7 @@ public class LearningEngine
 		}
 		String band = mastery(scope, l, inTopic.competentmin, inTopic.expertmin).band;
 		List<Question> sorted = new ArrayList<>(scope);
-		sorted.sort(improveOrder(l, q -> band, null)); // one topic: the required tiebreak is constant
+		sorted.sort(improveOrder(l, q -> band, null, Forgetting.settings(this::setting).target)); // one topic: the required tiebreak is constant
 		JSONArray items = new JSONArray();
 		for (Question q : sorted.subList(0, Math.min(inSize, sorted.size())))
 		{
@@ -3307,7 +3344,7 @@ public class LearningEngine
 		return ids;
 	}
 
-	/** Today's stored set, or a new dc-v0 set saved for today. Items answered since the set was built are done. */
+	/** Today's stored set, or a new dc-v1 set saved for today. Items answered since the set was built are done. */
 	public JSONObject dailyChallenge(Content c, Learner l)
 	{
 		Searcher searcher = fieldArchive.getSearcher("dailychallengeset");
@@ -3346,7 +3383,8 @@ public class LearningEngine
 				boolean enrichment = "true".equals(setting("testu_dailychallenge_enrichment"));
 				Set<String> locked = new HashSet<>(locked(subtopicStates(c, l)));
 				locked.addAll(lockedTopicSections(c));
-				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked, l.daysAway, sizeSetting(setting("testu_catchup_mindays"), 5, 1, 60));
+				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked, l.daysAway, sizeSetting(setting("testu_catchup_mindays"), 5, 1, 60),
+					Forgetting.settings(this::setting).target);
 				JSONObject inputs = (JSONObject) built.get("inputs");
 				inputs.put("lockedsubtopics", locked.size());
 				JSONObject progression = new JSONObject(); // policy context of the lock decisions, kept for later explanation
@@ -3517,7 +3555,7 @@ public class LearningEngine
 	}
 
 	/**
-	 * Daily Challenge selection dc-v0 (pure: no storage reads). Returns {"items": [...with bucket + reason], "inputs": {U, R, n, s, ...}}.
+	 * Daily Challenge selection dc-v1 = dc-v0 + predicted-recall order (pure: no storage reads). Returns {"items": [...with bucket + reason], "inputs": {U, R, n, s, ...}}.
 	 * inRequired: topic id -> required (callers apply the no-requirements fallback). inLocked: section ids whose unanswered questions
 	 * must not be introduced (locked subtopics); null = none.
 	 */
@@ -3532,6 +3570,13 @@ public class LearningEngine
 	 */
 	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked,
 		int inDaysAway, int inCatchupMin)
+	{
+		return buildDailyChallenge(c, l, inNow, inRequired, inEnrichment, inMin, inMax, inLocked, inDaysAway, inCatchupMin, 0.85);
+	}
+
+	/** inTarget: retention target (testu_retention_target); class-4 risk, the 4a/4b split and flags.retention use it. Catch-up order: required topic first, then the dc-v1 order. */
+	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked,
+		int inDaysAway, int inCatchupMin, double inTarget)
 	{
 		Set<String> lockedSections = inLocked == null ? Collections.emptySet() : inLocked;
 		List<Topic> eligible = new ArrayList<>();
@@ -3571,7 +3616,7 @@ public class LearningEngine
 		double sumRisk = 0;
 		for (Question q : reinfPool)
 		{
-			sumRisk += risk(q, l);
+			sumRisk += risk(q, l, inTarget);
 		}
 		double u = total == 0 ? 0 : 0.5 * clamp(newPool.size() / (double) total + 0.1 * barely, 0, 1);
 		double r = reinfPool.isEmpty() ? 0 : 0.5 * clamp(sumRisk / reinfPool.size(), 0, 1);
@@ -3621,7 +3666,12 @@ public class LearningEngine
 
 		Selection sel = new Selection(eligible, l, inNow, inRequired, inEnrichment, topicsWithQuestions > 1 ? n / 2 : Integer.MAX_VALUE, lockedSections);
 		List<Question> reinfOrder = new ArrayList<>(reinfPool);
-		reinfOrder.sort(improveOrder(l, q -> bandByTopic.get(q.topicid), inRequired));
+		Comparator<Question> order = improveOrder(l, q -> bandByTopic.get(q.topicid), inRequired, inTarget);
+		if (catchup)
+		{
+			order = Comparator.<Question> comparingInt(q -> Boolean.TRUE.equals(inRequired.get(q.topicid)) ? 0 : 1).thenComparing(order);
+		}
+		reinfOrder.sort(order);
 		Set<String> relaxations = new java.util.LinkedHashSet<>();
 		// Fill order: (1) new target, then reinforcement for the rest (a new-bucket shortfall widens reinforcement), cooldown + cap;
 		// (2) reinforcement, cooldown relaxed; (3) reinforcement, topic cap relaxed; (4) only then new fills what is left
@@ -3688,6 +3738,13 @@ public class LearningEngine
 		for (String f : new String[] {"pace", "deadlines", "criticalSkills", "retention", "evaluationFailure", "availableTime"})
 		{
 			flags.put(f, false);
+		}
+		for (Question q : sel.reinfs)
+		{
+			if (faded(q, l, inTarget))
+			{
+				flags.put("retention", true);
+			}
 		}
 		inputs.put("flags", flags);
 		JSONObject out = new JSONObject();

@@ -196,6 +196,7 @@ public class TestULearningModule extends TestUBaseModule
 		Data urec = freshUser(getMediaArchive(inReq), user);
 		LearningEngine.Learner learner = engine.loadLearner(user.getId(), LearningEngine.jobrolesOf(urec), LearningEngine.primaryJobroleOf(urec));
 		engine.applyProfiles(content, learner);
+		LearningEngine.annotate(content, learner, new Date()); // predicted recall for the dc-v1 / improve-v2 order
 		if ("dailychallenge".equals(mode))
 		{
 			java.time.LocalDate today = LearningEngine.challengeDate(new Date(), (ZoneId) engine.orgZone()[0]);
