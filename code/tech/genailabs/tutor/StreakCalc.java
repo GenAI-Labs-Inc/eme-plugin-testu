@@ -54,7 +54,7 @@ public final class StreakCalc
 	{
 		public int streak, best, protectors, nextMilestone, daysAway;
 		public boolean pausedToday;
-		public LocalDate first; // first ever done day, null = none; days before it show "rest"
+		public LocalDate first; // first ever done day, null = none; days before it show "none" (no activity)
 
 		public Pause pause; // running or next upcoming, else null
 		public List<LocalDate> earns = new ArrayList<>(), uses = new ArrayList<>();
@@ -237,7 +237,7 @@ public final class StreakCalc
 		}
 		int[] p = in.progress.get(d);
 		boolean tried = p != null && p[0] > 0;
-		return "norun".equals(s) ? (tried ? "partial" : "rest") : "missed".equals(s) && tried ? "partial" : s;
+		return "norun".equals(s) ? (tried ? "partial" : "none") : "missed".equals(s) && tried ? "partial" : s;
 	}
 
 	/** Mon..Sun of in.today: {date, state, answered, total} (same shape as the legacy streakweek). */
@@ -261,7 +261,7 @@ public final class StreakCalc
 
 	/**
 	 * A week()/month() state in the vocabulary apps before streakinfo.week know: today meant "nothing answered yet" (now pending),
-	 * and rest was the only skip kind.
+	 * and rest was the only skip kind (none = no activity on record, also rest for them).
 	 */
 	public static String legacyState(String inState)
 	{
@@ -269,7 +269,7 @@ public final class StreakCalc
 		{
 			case "today": return "done";
 			case "pending": return "today";
-			case "paused": case "shiftrest": case "protected": return "rest";
+			case "paused": case "shiftrest": case "protected": case "none": return "rest";
 			default: return inState;
 		}
 	}

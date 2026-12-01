@@ -167,7 +167,7 @@ public class StreakCalcCheck
 			&& "done".equals(wed.get("state")) && "pending".equals(((JSONObject) w.get(3)).get("state")) && "future".equals(fri.get("state"))
 			&& "future".equals(sat.get("state")) && Integer.valueOf(0).equals(fri.get("total")));
 		JSONArray mo = StreakCalc.month(o, in, YearMonth.of(2026, 11));
-		check("monthShape", mo.size() == 30 && "rest".equals(((JSONObject) mo.get(0)).get("state")) && "rest".equals(((JSONObject) mo.get(1)).get("state")) // before the first done day
+		check("monthShape", mo.size() == 30 && "rest".equals(((JSONObject) mo.get(0)).get("state")) && "none".equals(((JSONObject) mo.get(1)).get("state")) // Sun 1 org rest; Mon 2 before the first done day
 			&& "partial".equals(((JSONObject) mo.get(23)).get("state"))
 			&& "done".equals(((JSONObject) mo.get(22)).get("state")) && "future".equals(((JSONObject) mo.get(29)).get("state")));
 		check("pauseUpcoming", o.pause != null && "p".equals(o.pause.id) && !o.pausedToday);
@@ -197,15 +197,15 @@ public class StreakCalcCheck
 		o = StreakCalc.compute(in);
 		w = StreakCalc.week(o, in);
 		JSONArray empty = StreakCalc.week(StreakCalc.compute(in()), in());
-		check("beforeFirstIsRest", "partial".equals(((JSONObject) w.get(0)).get("state")) && "rest".equals(((JSONObject) w.get(1)).get("state"))
-			&& "done".equals(((JSONObject) w.get(2)).get("state")) && "rest".equals(((JSONObject) empty.get(0)).get("state"))
+		check("beforeFirstIsNone", "partial".equals(((JSONObject) w.get(0)).get("state")) && "none".equals(((JSONObject) w.get(1)).get("state"))
+			&& "done".equals(((JSONObject) w.get(2)).get("state")) && "none".equals(((JSONObject) empty.get(0)).get("state"))
 			&& "pending".equals(((JSONObject) empty.get(3)).get("state")));
 
 		check("pauseLimitsNullRoles", Arrays.equals(StreakCalc.pauseLimits(policy, null, 14, 30), new int[] {14, 30}));
 
 		// Old apps read streakweek in the legacy vocabulary (today = nothing answered yet); new states fold into rest.
 		String[][] legacy = {{"done", "done"}, {"today", "done"}, {"pending", "today"}, {"partial", "partial"}, {"missed", "missed"},
-			{"future", "future"}, {"rest", "rest"}, {"paused", "rest"}, {"shiftrest", "rest"}, {"protected", "rest"}};
+			{"future", "future"}, {"rest", "rest"}, {"paused", "rest"}, {"shiftrest", "rest"}, {"protected", "rest"}, {"none", "rest"}};
 		boolean allLegacy = true;
 		for (String[] p : legacy) allLegacy &= p[1].equals(StreakCalc.legacyState(p[0]));
 		check("legacyState", allLegacy);
