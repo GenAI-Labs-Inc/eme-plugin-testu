@@ -472,6 +472,9 @@ public class LearningEngineCheck
 		ok("sizeSetting 0 -> default", LearningEngine.sizeSetting("0", 6, 1, 30) == 6, "");
 		ok("sizeSetting 31 -> default", LearningEngine.sizeSetting("31", 6, 1, 30) == 6, "");
 		ok("sizeSetting unparsable -> default", LearningEngine.sizeSetting("x", 10, 1, 30) == 10, "");
+		// testu_pause_yeardays as orgPauseLimits reads it: blank = 30, "0" = no yearly limit
+		ok("pause yeardays blank -> 30", LearningEngine.sizeSetting(null, 30, 0, 366) == 30 && LearningEngine.sizeSetting(" ", 30, 0, 366) == 30, "");
+		ok("pause yeardays 0 kept", LearningEngine.sizeSetting("0", 30, 0, 366) == 0, "");
 
 		// challenge day: org-local date of the instant; one id rule
 		Date instant = Date.from(java.time.Instant.parse("2026-09-15T03:30:00Z"));

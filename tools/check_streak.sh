@@ -550,6 +550,7 @@ try:
     print("== streak policy endpoint")
     reset()
     setting("testu_restdays", None)  # unset = the default 6,7
+    setting("testu_pause_yeardays", None)  # unset = the default 30 (Task 4 left it at "0")
     r = call(admin, "GET", PP)
     g = r[1] if r[0] == 200 else {}
     ok("policy GET as admin: defaults", r[0] == 200 and g.get("restdays") == "6,7" and g.get("pausemaxdays") == 14 and g.get("pauseyeardays") == 30

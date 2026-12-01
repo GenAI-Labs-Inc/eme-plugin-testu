@@ -3515,7 +3515,8 @@ public class TestULearningModule extends TestUBaseModule
 		LearningEngine engine = new LearningEngine(archive);
 		if (inReq.getRequest() != null && "POST".equalsIgnoreCase(inReq.getRequest().getMethod()))
 		{
-			String restdays = inReq.getRequestParameter("restdays");
+			// the raw servlet value: eMe's getRequestParameter nulls "", but "restdays=" means no rest days (absent = keep)
+			String restdays = inReq.getRequest().getParameter("restdays");
 			String areacompare = param(inReq, "areacompare");
 			Integer areagoal = param(inReq, "areagoal") == null ? null : strictInt(param(inReq, "areagoal"), 0, 100);
 			Integer pausemax = param(inReq, "pausemaxdays") == null ? null : strictInt(param(inReq, "pausemaxdays"), 1, 60);
