@@ -86,6 +86,7 @@ public class TestULearningModule extends TestUBaseModule
 		String display = engine.setting("testu_masterydisplay");
 		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
 		resp.put("secondsperquestion", engine.secondsPerQuestion());
+		resp.put("readinessvisible", !"off".equals(Forgetting.settings(engine::setting).alerts)); // one-time "Tu supervisor ve tu preparación" notice
 		resp.put("learnsize", LearningEngine.sizeSetting(engine.setting("testu_learn_size"), 6, 1, 30));
 		resp.put("improvesize", LearningEngine.sizeSetting(engine.setting("testu_improve_size"), 10, 1, 30));
 		// Daily Challenge streak (StreakCalc) and badges: one dailychallengeset query over all history, attempts already loaded.
@@ -3305,6 +3306,63 @@ public class TestULearningModule extends TestUBaseModule
 		}
 		j.put("catchup", catchup);
 		return j;
+	}
+
+	/**
+	 * Upkeep (spec section 6) of the learner's topics, the one computation person.json and upkeep.json share: puts upkeep and
+	 * upkeepreason on each topicState in inStates (topic id -> engine.topicState) and returns the return day (null = none).
+	 * Org-local days (StreakCalc's). inSettings: Forgetting.settings, read once per request. StreakCalc.compute only: no protector writes.
+	 */
+	java.time.LocalDate putUpkeep(LearningEngine engine, MediaArchive archive, LearningEngine.Content c, LearningEngine.Learner l,
+			java.util.Map<String, JSONObject> inStates, Forgetting.Settings inSettings, Date now)
+	{
+		ZoneId zone = (ZoneId) engine.orgZone()[0];
+		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
+		StreakCalc.In sin = streakInput(engine, archive, l.userid, today, l.attempts, null);
+		java.time.LocalDate ret = Forgetting.returnDay(StreakCalc.compute(sin), sin, LearningEngine.sizeSetting(engine.setting("testu_catchup_mindays"), 5, 1, 60));
+		boolean workTomorrow = StreakCalc.skipKind(sin, today.plusDays(1)) == null;
+		Date start = ret == null ? null : Date.from(ret.atStartOfDay(zone).toInstant());
+		boolean catchupFinished = ret != null && catchupFinished(archive, l.userid, ret, l.attempts);
+		for (LearningEngine.Topic t : c.topics.values())
+		{
+			JSONObject st = inStates.get(t.id);
+			if (st == null)
+			{
+				continue;
+			}
+			String[] u = Forgetting.upkeep(Forgetting.facts(st, LearningEngine.ids(t.questions), l, start, catchupFinished), ret, today, workTomorrow, inSettings);
+			st.put("upkeep", u == null ? null : u[0]);
+			st.put("upkeepreason", u == null ? null : u[1]);
+		}
+		return ret;
+	}
+
+	/** A Puesta al día (dailychallengeset with inputs.catchup) of the learner dated inFrom or later with every item done (challengeItemDone). */
+	static boolean catchupFinished(MediaArchive archive, String inUserid, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts)
+	{
+		for (Object o : archive.query("dailychallengeset").exact("user", inUserid).search())
+		{
+			Data set = (Data) o;
+			String day = set.get("localdate");
+			Object inputs = org.json.simple.JSONValue.parse(String.valueOf(set.get("inputs")));
+			Object items = org.json.simple.JSONValue.parse(String.valueOf(set.get("questionlist")));
+			if (day == null || day.compareTo(inFrom.toString()) < 0 || !(inputs instanceof java.util.Map) || ((java.util.Map) inputs).get("catchup") == null
+				|| !(items instanceof java.util.List) || ((java.util.List) items).isEmpty())
+			{
+				continue;
+			}
+			Date created = org.openedit.util.DateStorageUtil.getStorageUtil().parseFromObject(set.getValue("datecreated"));
+			boolean all = true;
+			for (Object it : (java.util.List) items)
+			{
+				all &= it instanceof java.util.Map && LearningEngine.challengeItemDone(String.valueOf(((java.util.Map) it).get("questionid")), inAttempts, created);
+			}
+			if (all)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

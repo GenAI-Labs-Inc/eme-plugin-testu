@@ -279,6 +279,35 @@ public final class Forgetting
 	}
 
 	/**
+	 * The facts upkeep() reads for one topic: freshness, band, requiredlevel and critical from its topicState inState; from the answers,
+	 * wrongSinceReturn = an incorrect answer on one of inQuestionids at or after inReturnStart (the return day's org-local start) and
+	 * unresolvedHciSinceReturn = one of them in l.unresolvedHci answered since then. Both false without a return (inReturnStart null).
+	 * Answers only: tutor chats are not attempts and never feed readiness. Pure.
+	 */
+	public static TopicFacts facts(Map<?, ?> inState, java.util.Collection<String> inQuestionids, LearningEngine.Learner l, Date inReturnStart, boolean inCatchupFinished)
+	{
+		TopicFacts f = new TopicFacts();
+		f.freshness = (String) inState.get("freshness");
+		f.band = (String) inState.get("band");
+		f.required = (String) inState.get("requiredlevel");
+		f.critical = Boolean.TRUE.equals(inState.get("critical"));
+		f.catchupFinished = inCatchupFinished;
+		if (inReturnStart == null)
+		{
+			return f;
+		}
+		for (Attempt a : l.attempts)
+		{
+			if (a.at != null && !a.at.before(inReturnStart) && inQuestionids.contains(a.questionid))
+			{
+				f.wrongSinceReturn |= !a.correct;
+				f.unresolvedHciSinceReturn |= l.unresolvedHci.contains(a.questionid);
+			}
+		}
+		return f;
+	}
+
+	/**
 	 * Upkeep of one topic (spec section 6): {upkeep, reason}, upkeep "ok" | "review" | "action", reason "a" | "b" | "c" | "d" |
 	 * "freshness" | null; null (no upkeep) when the topic has no required level, is outside the scope, or the learner is below the
 	 * required level without rule (a) or (c) (requiredgaps covers that). Precedence a > c > b > d > review > ok; alert levels gate the rules:
@@ -304,7 +333,9 @@ public final class Forgetting
 		{
 			return null; // requiredgaps covers it
 		}
-		boolean reviewDone = f.catchupFinished || "al_dia".equals(f.freshness);
+		// null freshness = the topic was never answered: no evidence to act on, so it counts as review done ((b) stays quiet;
+		// requiredgaps shows the learner instead)
+		boolean reviewDone = f.freshness == null || f.catchupFinished || "al_dia".equals(f.freshness);
 		boolean necesita = "necesita_repaso".equals(f.freshness);
 		if (lvl >= 2 && inReturn != null && ChronoUnit.DAYS.between(inReturn, inToday) >= s.graceDays && !reviewDone)
 		{

@@ -8,6 +8,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import tech.genailabs.tutor.Forgetting;
+import tech.genailabs.tutor.LearningEngine;
 import tech.genailabs.tutor.LearningEngine.Attempt;
 import tech.genailabs.tutor.StreakCalc;
 
@@ -266,6 +267,27 @@ public class ForgettingCheck
 		ok("cBelowRequired", up(fcb, ret, today, false, "confirmed", "required", "action", "c"), "");
 		ok("cBelowRequired, alerts off -> null", Forgetting.upkeep(fcb, ret, today, false, set("off", "required")) == null, "");
 		ok("noRequiredNoUpkeep", Forgetting.upkeep(tf("al_dia", "competent", null, true), null, today, false, set("all", "required")) == null, "");
+		ok("null freshness (never answered) clears b", !"b".equals(Forgetting.upkeep(tf(null, "competent", "competent", false), ret, today, false, set("noshow", "required"))[1]), "");
+
+		// facts from answers (return start = T0 + 10 days, the return day's org-local start)
+		Date start = new Date(T0.getTime() + 10 * DAY);
+		Map<String, Object> st = new HashMap<>();
+		st.put("freshness", "al_dia"); st.put("band", "competent"); st.put("requiredlevel", "competent"); st.put("critical", Boolean.TRUE);
+		List<String> topicQs = List.of("q1", "q2");
+		Attempt wrongAt = on("q1", att(false, "notsure", 0, 10));
+		Attempt wrongBefore = on("q1", att(false, "notsure", 0, 10));
+		wrongBefore.at = new Date(start.getTime() - 1);
+		Attempt hci = on("q2", att(false, "confident", 0, 5));
+		Attempt hciAgain = on("q2", att(true, "notsure", 0, 11)); // correct but unsure: still unresolved
+		Attempt other = on("q9", att(false, "confident", 0, 12)); // not a topic question
+		Forgetting.TopicFacts ff = Forgetting.facts(st, topicQs, LearningEngine.learner("u", List.of(wrongAt)), start, false);
+		ok("facts: wrong exactly at the return start counts", ff.wrongSinceReturn && ff.critical && "competent".equals(ff.required), "");
+		ok("facts: wrong 1 ms before the return start does not", !Forgetting.facts(st, topicQs, LearningEngine.learner("u", List.of(wrongBefore)), start, false).wrongSinceReturn, "");
+		ok("facts: no return -> false", !Forgetting.facts(st, topicQs, LearningEngine.learner("u", List.of(wrongAt)), null, false).wrongSinceReturn, "");
+		ok("facts: other topic's wrong ignored", !Forgetting.facts(st, topicQs, LearningEngine.learner("u", List.of(other)), start, false).wrongSinceReturn, "");
+		ff = Forgetting.facts(st, topicQs, LearningEngine.learner("u", List.of(hci, hciAgain)), start, true);
+		ok("facts: unresolved HCI answered since return", ff.unresolvedHciSinceReturn && !ff.wrongSinceReturn && ff.catchupFinished, "");
+		ok("facts: unresolved HCI not answered since return", !Forgetting.facts(st, topicQs, LearningEngine.learner("u", List.of(hci)), start, false).unresolvedHciSinceReturn, "");
 
 		if (failures > 0)
 		{

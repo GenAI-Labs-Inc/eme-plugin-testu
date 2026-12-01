@@ -1795,7 +1795,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 		irisObj.put("helpfulShare", rated > 0 ? helpfulCount / (double) rated : null);
 
 		// Required topics vs role requirement (live, learning engine) and the lowest required topic as a separate risk signal.
-		// Overall mastery is not changed by it. Readiness states (Action needed / At risk) are not computed yet.
+		// Overall mastery is not changed by it. Readiness: per-topic upkeep (forgetting spec section 6), beside the earned level.
 		// Mission agent (spec 2026-10-05): the same earliest-of-target/certification-expiry rule MissionPlanner uses for the
 		// goal plan, mirrored here so the person page can show a required topic's due date without re-deriving it. Same
 		// content (visibleTopicsFor) and zone (learnerZone) as every other mission caller (final review I3).
@@ -1806,12 +1806,18 @@ public class TestUAnalyticsModule extends TestUBaseModule
 		LearningEngine.Learner learner = (LearningEngine.Learner) loaded[2];
 		ZoneId zone = learningModule.learnerZone(archive, uid);
 		Date now = new Date();
+		Map<String, JSONObject> states = new HashMap<>();
+		for (LearningEngine.Topic t : pcontent.topics.values())
+		{
+			states.put(t.id, engine.topicState(t, learner));
+		}
+		java.time.LocalDate returnday = learningModule.putUpkeep(engine, archive, pcontent, learner, states, Forgetting.settings(engine::setting), now);
 		JSONArray required = new JSONArray();
 		JSONObject lowest = null;
 		int gaps = 0;
 		for (LearningEngine.Topic t : pcontent.topics.values())
 		{
-			JSONObject st = engine.topicState(t, learner);
+			JSONObject st = states.get(t.id);
 			String req = (String) st.get("requiredlevel");
 			if (req == null && !(t.position != null && t.mandatory))
 				continue;
@@ -1822,6 +1828,10 @@ public class TestUAnalyticsModule extends TestUBaseModule
 			ro.put("band", st.get("band"));
 			ro.put("masterypercent", st.get("masterypercent"));
 			ro.put("meetsrequirement", st.get("meetsrequirement"));
+			ro.put("freshness", st.get("freshness"));
+			ro.put("percenttoday", st.get("percenttoday"));
+			ro.put("upkeep", st.get("upkeep"));
+			ro.put("upkeepreason", st.get("upkeepreason"));
 			ro.put("profile", t.profile);
 			ro.put("position", t.position);
 			JSONObject evfull = (JSONObject) st.get("evaluation");
@@ -1854,6 +1864,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 		risk.put("requiredtopics", required);
 		risk.put("requiredgaps", gaps);
 		risk.put("lowestrequiredtopic", lowest);
+		risk.put("returnday", returnday == null ? null : returnday.toString());
 
 		JSONObject resp = new JSONObject();
 		resp.put("ok", Boolean.TRUE);
@@ -1865,6 +1876,72 @@ public class TestUAnalyticsModule extends TestUBaseModule
 		resp.put("topics", topicList);
 		resp.put("usage", usageObj);
 		resp.put("iris", irisObj);
+		reply(inReq, resp);
+	}
+
+	/**
+	 * upkeep.json, the "Requiere atención" list (forgetting spec section 6): every in-scope learner's topics with upkeep review or
+	 * action, action first, then return day ascending (none last). Same people and guard as person.json (loadAnalytics' users).
+	 * Answers only, never tutor chat content. testu_readiness_notify=email behaves as console (no supervisor mapping yet).
+	 */
+	public void loadUpkeep(WebPageRequest inReq)
+	{
+		Map<String, Object> a = (Map<String, Object>) inReq.getPageValue("analytics");
+		if (a == null)
+		{
+			loadAnalytics(inReq);
+			a = (Map<String, Object>) inReq.getPageValue("analytics");
+			if (a == null)
+				return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		TestULearningModule learningModule = (TestULearningModule) getModuleManager().getBean("TestULearningModule");
+		Forgetting.Settings fs = Forgetting.settings(new LearningEngine(archive)::setting); // once per request
+		Date now = new Date();
+		List<JSONObject> rows = new ArrayList<>();
+		// ponytail: one loadFor + one StreakCalc + one dailychallengeset query per learner, fine at pilot scale (~hundreds);
+		// past a few thousand learners store upkeep on tutormastery at computemastery time and read the rows here.
+		for (Data u : ((Map<String, Data>) a.get("users")).values())
+		{
+			Object[] loaded = learningModule.loadFor(archive, u);
+			LearningEngine engine = (LearningEngine) loaded[0];
+			LearningEngine.Content c = (LearningEngine.Content) loaded[1];
+			LearningEngine.Learner learner = (LearningEngine.Learner) loaded[2];
+			Map<String, JSONObject> states = new HashMap<>();
+			for (LearningEngine.Topic t : c.topics.values())
+			{
+				states.put(t.id, engine.topicState(t, learner));
+			}
+			java.time.LocalDate ret = learningModule.putUpkeep(engine, archive, c, learner, states, fs, now);
+			for (JSONObject st : states.values())
+			{
+				if (!"review".equals(st.get("upkeep")) && !"action".equals(st.get("upkeep")))
+					continue;
+				JSONObject row = new JSONObject();
+				row.put("user", u.getId());
+				row.put("name", formatUserName(u));
+				row.put("topicid", st.get("id"));
+				row.put("topicname", st.get("title"));
+				row.put("upkeep", st.get("upkeep"));
+				row.put("upkeepreason", st.get("upkeepreason"));
+				row.put("freshness", st.get("freshness"));
+				row.put("returnday", ret == null ? null : ret.toString());
+				rows.add(row);
+			}
+		}
+		rows.sort(Comparator.comparing((JSONObject r) -> "action".equals(r.get("upkeep")) ? 0 : 1)
+			.thenComparing(r -> (String) r.get("returnday"), Comparator.nullsLast(Comparator.naturalOrder()))
+			.thenComparing(r -> String.valueOf(r.get("name"))));
+		JSONObject settings = new JSONObject();
+		settings.put("alerts", fs.alerts);
+		settings.put("scope", fs.scope);
+		settings.put("graceday", fs.graceDays);
+		JSONObject resp = new JSONObject();
+		resp.put("ok", Boolean.TRUE);
+		resp.put("settings", settings);
+		JSONArray out = new JSONArray();
+		out.addAll(rows);
+		resp.put("rows", out);
 		reply(inReq, resp);
 	}
 
