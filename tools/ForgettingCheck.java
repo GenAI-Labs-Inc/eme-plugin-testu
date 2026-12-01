@@ -237,6 +237,14 @@ public class ForgettingCheck
 		ok("pauseOverWeekend: counted days == daysAway, expected-back day = today",
 			po.daysAway == 4 && LocalDate.parse("2026-11-18").equals(rday(rp, po.daysAway)) && rday(rp, po.daysAway + 1) == null, po.daysAway);
 		ok("noDoneNoReturn", rday(rin(), 5) == null, rday(rin(), 5));
+		// catch-up done on the last rest day (shift off 11-11..11-24, catch-up 11-24, back 11-25): awayStart is before it
+		StreakCalc.In rc = rin("2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10", "2026-11-24");
+		rc.shifts.add(shift("2026-11-01", "2026-11-11", 14, 14));
+		StreakCalc.Out rco = StreakCalc.compute(rc);
+		LocalDate rcs = Forgetting.awayStart(rco, rc, 5);
+		ok("catch-up on last rest day: return 11-25, awayStart <= 11-24",
+			LocalDate.parse("2026-11-25").equals(rday(rc, 5)) && rcs != null && !rcs.isAfter(LocalDate.parse("2026-11-24")), rday(rc, 5) + " " + rcs);
+		ok("awayStart null when not back", Forgetting.awayStart(StreakCalc.compute(rq), rq, 5) == null, "");
 
 		// returnDay + upkeep end to end: 14x14, off 11-10..11-23, on from 11-24, nothing done since (today 11-26, grace 2)
 		StreakCalc.In ee = rin("2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09");

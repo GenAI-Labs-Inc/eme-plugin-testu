@@ -3319,10 +3319,12 @@ public class TestULearningModule extends TestUBaseModule
 		ZoneId zone = (ZoneId) engine.orgZone()[0];
 		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
 		StreakCalc.In sin = streakInput(engine, archive, l.userid, today, l.attempts, null);
-		java.time.LocalDate ret = Forgetting.returnDay(StreakCalc.compute(sin), sin, LearningEngine.sizeSetting(engine.setting("testu_catchup_mindays"), 5, 1, 60));
+		StreakCalc.Out sout = StreakCalc.compute(sin);
+		int min = LearningEngine.sizeSetting(engine.setting("testu_catchup_mindays"), 5, 1, 60);
+		java.time.LocalDate ret = Forgetting.returnDay(sout, sin, min);
 		boolean shiftTomorrow = Forgetting.shiftStartsTomorrow(sin);
 		Date start = ret == null ? null : Date.from(ret.atStartOfDay(zone).toInstant());
-		boolean catchupFinished = ret != null && catchupFinished(archive, l.userid, ret, l.attempts);
+		boolean catchupFinished = ret != null && catchupFinished(archive, l.userid, Forgetting.awayStart(sout, sin, min), l.attempts); // a catch-up done during the break counts
 		for (LearningEngine.Topic t : c.topics.values())
 		{
 			JSONObject st = inStates.get(t.id);
@@ -3337,7 +3339,7 @@ public class TestULearningModule extends TestUBaseModule
 		return ret;
 	}
 
-	/** A Puesta al día (dailychallengeset with inputs.catchup) of the learner dated inFrom or later with every item done (challengeItemDone). */
+	/** A Puesta al día (dailychallengeset with inputs.catchup) of the learner dated inFrom (the away block's first day) or later with every item done (challengeItemDone). */
 	static boolean catchupFinished(MediaArchive archive, String inUserid, java.time.LocalDate inFrom, java.util.List<LearningEngine.Attempt> inAttempts)
 	{
 		for (Object o : archive.query("dailychallengeset").exact("user", inUserid).search())

@@ -253,6 +253,23 @@ public final class Forgetting
 	 */
 	public static LocalDate returnDay(StreakCalc.Out o, StreakCalc.In in, int inMinDays)
 	{
+		return away(o, in, inMinDays)[1];
+	}
+
+	/**
+	 * First day of the away block returnDay found (null when returnDay is null). A Puesta al día done during the break (dated before
+	 * the return day) counts from here.
+	 */
+	public static LocalDate awayStart(StreakCalc.Out o, StreakCalc.In in, int inMinDays)
+	{
+		LocalDate[] a = away(o, in, inMinDays);
+		return a[1] == null ? null : a[0];
+	}
+
+	/** {block's first day, return day} for returnDay/awayStart. */
+	private static LocalDate[] away(StreakCalc.Out o, StreakCalc.In in, int inMinDays)
+	{
+		LocalDate first = null; // the block's earliest day
 		LocalDate after = in.today; // first day after the block being walked (a done day, or today)
 		LocalDate lastSkip = null; // the block's latest paused/shiftrest day
 		int count = 0;
@@ -263,17 +280,18 @@ public final class Forgetting
 			{
 				if (count >= inMinDays)
 				{
-					return lastSkip != null ? expectedBack(in, lastSkip) : in.done.contains(after) ? after : null;
+					return new LocalDate[] { first, lastSkip != null ? expectedBack(in, lastSkip) : in.done.contains(after) ? after : null };
 				}
 				if (s == null)
 				{
-					return null;
+					return new LocalDate[2];
 				}
 				count = 0;
 				lastSkip = null;
 				after = d;
 				continue;
 			}
+			first = d;
 			if (lastSkip == null && ("paused".equals(s) || "shiftrest".equals(s)))
 			{
 				lastSkip = d; // walking back: the first one met is the latest
