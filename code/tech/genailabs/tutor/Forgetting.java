@@ -1,5 +1,7 @@
 package tech.genailabs.tutor;
 
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -234,6 +236,81 @@ public final class Forgetting
 		String p = choice(inSetting, "testu_preshift_nudge", "on", s.reasons, "on", "off", "true", "false");
 		s.preshift = "on".equals(p) || "true".equals(p);
 		return s;
+	}
+
+	/**
+	 * The learner's return (spec section 5): the day the catch-up trigger fires after the latest away block of at least inMinDays
+	 * counted days. Counting as StreakCalc.daysAway: missed, protected, paused and shift-rest days count; org rest days are passed over
+	 * without counting or ending the block. Returns the first day after that block that is neither in it nor an org rest day (the day
+	 * the learner finished a Daily Challenge again), today when the block runs to yesterday, null when no block qualifies.
+	 */
+	public static LocalDate returnDay(StreakCalc.Out o, StreakCalc.In in, int inMinDays)
+	{
+		LocalDate after = in.today; // first non-block, non-rest day after the block being walked
+		int count = 0;
+		for (LocalDate d = in.today.minusDays(1); ; d = d.minusDays(1))
+		{
+			String s = o.states.get(d);
+			if (s == null || "done".equals(s)) // no state = before the first done day
+			{
+				if (count >= inMinDays)
+				{
+					return after;
+				}
+				if (s == null)
+				{
+					return null;
+				}
+				count = 0;
+				after = d;
+			}
+			else if (!"rest".equals(s))
+			{
+				count++; // missed, protected, paused, shiftrest
+			}
+		}
+	}
+
+	/** What the upkeep rules read about one learner x topic (the caller fills it; "since the return" flags are false without a return). */
+	public static final class TopicFacts
+	{
+		public String freshness, band, required;
+		public boolean critical, wrongSinceReturn, unresolvedHciSinceReturn, catchupFinished;
+	}
+
+	/**
+	 * Upkeep of one topic (spec section 6): {upkeep, reason}, upkeep "ok" | "review" | "action", reason "a" | "b" | "c" | "d" |
+	 * "freshness" | null; null (no upkeep) when the topic has no required level, is outside the scope, or the learner is below the
+	 * required level without rule (a) (requiredgaps covers that). Precedence a > c > b > d > review > ok; alert levels gate the rules:
+	 * confirmed a, c; noshow adds b; all adds d; off never gives action.
+	 */
+	public static String[] upkeep(TopicFacts f, LocalDate inReturn, LocalDate inToday, boolean inWorkTomorrow, Settings s)
+	{
+		if (f.required == null || ("critical".equals(s.scope) && !f.critical))
+		{
+			return null;
+		}
+		int lvl = Math.max(0, java.util.Arrays.asList("off", "confirmed", "noshow", "all").indexOf(s.alerts));
+		boolean below = LearningEngine.levelIndex(f.band) < LearningEngine.levelIndex(f.required);
+		if (below)
+		{
+			return lvl >= 1 && f.wrongSinceReturn ? new String[] { "action", "a" } : null;
+		}
+		boolean reviewDone = f.catchupFinished || "al_dia".equals(f.freshness);
+		boolean necesita = "necesita_repaso".equals(f.freshness);
+		if (lvl >= 1 && f.critical && f.unresolvedHciSinceReturn)
+		{
+			return new String[] { "action", "c" };
+		}
+		if (lvl >= 2 && inReturn != null && ChronoUnit.DAYS.between(inReturn, inToday) >= s.graceDays && !reviewDone)
+		{
+			return new String[] { "action", "b" };
+		}
+		if (lvl >= 3 && necesita && inWorkTomorrow && !reviewDone)
+		{
+			return new String[] { "action", "d" };
+		}
+		return necesita ? new String[] { "review", "freshness" } : new String[] { "ok", null };
 	}
 
 	private static String value(Function<String, String> inSetting, String inId)

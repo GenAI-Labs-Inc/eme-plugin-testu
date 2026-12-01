@@ -1,11 +1,15 @@
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import tech.genailabs.tutor.Forgetting;
 import tech.genailabs.tutor.LearningEngine.Attempt;
+import tech.genailabs.tutor.StreakCalc;
 
 /**
  * Pure checks of the FSRS-6 memory replay and recall (no server). Run: sh tools/wcheck.sh ForgettingCheck
@@ -191,12 +195,115 @@ public class ForgettingCheck
 		Forgetting.Settings s8 = Forgetting.settings(cfg::get);
 		ok("settings: grace 14, target 0.9, nudge false", s8.graceDays == 14 && s8.target == 0.9 && !s8.preshift, "");
 
+		// returnDay (today 2026-11-26, mindays 5)
+		StreakCalc.In ri = rin("2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25");
+		StreakCalc.Shift shf = new StreakCalc.Shift();
+		shf.validfrom = LocalDate.parse("2026-11-01");
+		shf.anchor = LocalDate.parse("2026-11-12");
+		shf.on = 7;
+		shf.off = 7;
+		ri.shifts.add(shf);
+		ok("returnAfterShift", LocalDate.parse("2026-11-19").equals(rday(ri, 5)), rday(ri, 5));
+		StreakCalc.In rm = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-23");
+		ok("returnFromMissedOnly (later short block ignored)", LocalDate.parse("2026-11-23").equals(rday(rm, 5)), rday(rm, 5));
+		StreakCalc.In rs = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13");
+		ok("stillAway: block to yesterday -> today", LocalDate.parse("2026-11-26").equals(rday(rs, 5)), rday(rs, 5));
+		StreakCalc.In rg = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25");
+		ok("shortGapNoReturn", rday(rg, 5) == null, rday(rg, 5));
+		ok("noDoneNoReturn", rday(rin(), 5) == null, rday(rin(), 5));
+
+		// upkeep (today 2026-11-26, return 2026-11-23, grace 2)
+		LocalDate today = LocalDate.parse("2026-11-26"), ret = LocalDate.parse("2026-11-23");
+		ok("upkeepOk", up(tf("al_dia", "competent", "competent", false), null, today, false, "noshow", "required", "ok", null), "");
+		ok("upkeepReview", up(tf("necesita_repaso", "competent", "competent", false), null, today, false, "noshow", "required", "review", "freshness"), "");
+		Forgetting.TopicFacts fa = tf("conviene_repasar", "beginner", "competent", false);
+		fa.wrongSinceReturn = true;
+		ok("actionA", up(fa, ret, today, false, "confirmed", "required", "action", "a"), "");
+		ok("below required, no wrong answer: out of scope", Forgetting.upkeep(tf("conviene_repasar", "beginner", "competent", false), ret, today, false, set("all", "required")) == null, "");
+		ok("below required, alerts off: null", Forgetting.upkeep(fa, ret, today, false, set("off", "required")) == null, "");
+		Forgetting.TopicFacts fb = tf("conviene_repasar", "competent", "competent", false);
+		ok("actionB noshow", up(fb, ret, today, false, "noshow", "required", "action", "b"), "");
+		ok("actionB not with confirmed", !"b".equals(Forgetting.upkeep(fb, ret, today, false, set("confirmed", "required"))[1]), "");
+		ok("actionB not inside grace", !"b".equals(Forgetting.upkeep(fb, ret, ret.plusDays(1), false, set("noshow", "required"))[1]), "");
+		ok("actionB at exactly grace", up(fb, ret, ret.plusDays(2), false, "noshow", "required", "action", "b"), "");
+		fb.catchupFinished = true;
+		ok("reviewDone: catchup finished clears b", !"b".equals(Forgetting.upkeep(fb, ret, today, false, set("noshow", "required"))[1]), "");
+		ok("reviewDone: al_dia clears b", !"b".equals(Forgetting.upkeep(tf("al_dia", "competent", "competent", false), ret, today, false, set("noshow", "required"))[1]), "");
+		Forgetting.TopicFacts fc = tf("al_dia", "competent", "competent", true);
+		fc.unresolvedHciSinceReturn = true;
+		ok("actionC critical", up(fc, ret, today, false, "confirmed", "required", "action", "c"), "");
+		fc.critical = false;
+		ok("actionC not critical", !"c".equals(Forgetting.upkeep(fc, ret, today, false, set("all", "required"))[1]), "");
+		Forgetting.TopicFacts fd = tf("necesita_repaso", "competent", "competent", false);
+		ok("actionD with all", up(fd, null, today, true, "all", "required", "action", "d"), "");
+		ok("actionD only when all", up(fd, null, today, true, "noshow", "required", "review", "freshness"), "");
+		fd.catchupFinished = true;
+		ok("actionD not when review done", up(fd, null, today, true, "all", "required", "review", "freshness"), "");
+		Forgetting.TopicFacts fp = tf("necesita_repaso", "competent", "competent", true);
+		fp.unresolvedHciSinceReturn = true;
+		fp.wrongSinceReturn = true;
+		ok("precedence c over b/d", up(fp, ret, today, true, "all", "required", "action", "c"), "");
+		fp.band = "beginner";
+		ok("precedence a over c", up(fp, ret, today, true, "all", "required", "action", "a"), "");
+		ok("alertsOff never action", "review".equals(Forgetting.upkeep(fc2(), ret, today, true, set("off", "required"))[0]), "");
+		ok("scopeCritical non-critical -> null", Forgetting.upkeep(tf("al_dia", "competent", "competent", false), null, today, false, set("noshow", "critical")) == null, "");
+		ok("scopeCritical critical -> ok", up(tf("al_dia", "competent", "competent", true), null, today, false, "noshow", "critical", "ok", null), "");
+		ok("noRequiredNoUpkeep", Forgetting.upkeep(tf("al_dia", "competent", null, true), null, today, false, set("all", "required")) == null, "");
+
 		if (failures > 0)
 		{
 			System.out.println("ForgettingCheck: " + failures + " FAILED");
 			System.exit(1);
 		}
 		System.out.println("ForgettingCheck: all ok");
+	}
+
+	static StreakCalc.In rin(String... done)
+	{
+		StreakCalc.In in = new StreakCalc.In();
+		in.today = LocalDate.parse("2026-11-26");
+		in.orgRest = EnumSet.of(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY);
+		for (String d : done)
+		{
+			in.done.add(LocalDate.parse(d));
+		}
+		return in;
+	}
+
+	static LocalDate rday(StreakCalc.In in, int min)
+	{
+		return Forgetting.returnDay(StreakCalc.compute(in), in, min);
+	}
+
+	static Forgetting.TopicFacts tf(String freshness, String band, String required, boolean critical)
+	{
+		Forgetting.TopicFacts f = new Forgetting.TopicFacts();
+		f.freshness = freshness;
+		f.band = band;
+		f.required = required;
+		f.critical = critical;
+		return f;
+	}
+
+	static Forgetting.TopicFacts fc2()
+	{
+		Forgetting.TopicFacts f = tf("necesita_repaso", "competent", "competent", true);
+		f.unresolvedHciSinceReturn = true;
+		return f;
+	}
+
+	static Forgetting.Settings set(String alerts, String scope)
+	{
+		Forgetting.Settings s = new Forgetting.Settings();
+		s.alerts = alerts;
+		s.scope = scope;
+		return s;
+	}
+
+	static boolean up(Forgetting.TopicFacts f, LocalDate ret, LocalDate today, boolean tomorrow, String alerts, String scope, String upkeep, String reason)
+	{
+		String[] r = Forgetting.upkeep(f, ret, today, tomorrow, set(alerts, scope));
+		return r != null && upkeep.equals(r[0]) && (reason == null ? r[1] == null : reason.equals(r[1]));
 	}
 
 	static Attempt att(boolean correct, String confidence, int hint, double days)
