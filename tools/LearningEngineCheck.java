@@ -1817,6 +1817,7 @@ public class LearningEngineCheck
 		l = learner(at);
 		dc = LearningEngine.buildDailyChallenge(c, l, NOW, req, true, 1, 15, null, 7, 5, 0.85);
 		ok("catchupRequiredFirst: required class 4 before enrichment class 3", seq(dc).equals("t1q1,t2q1"), dc);
+		ok("dc inputs record the retention target", Double.valueOf(0.85).equals(inputs(dc).get("target")), inputs(dc).get("target"));
 
 		// improveVersion
 		ok("improveVersion: improve -> improve-v2, learn -> learn-v1, dc -> dc-v1", "improve-v2".equals(LearningEngine.algorithmVersion("improve"))

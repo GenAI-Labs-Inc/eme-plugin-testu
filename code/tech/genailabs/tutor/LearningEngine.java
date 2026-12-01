@@ -3735,6 +3735,7 @@ public class LearningEngine
 		inputs.put("remediation", remediation);
 		inputs.put("unresolvedhci", l.unresolvedHci.size());
 		inputs.put("enrichment", inEnrichment);
+		inputs.put("target", inTarget);
 		JSONArray relaxed = new JSONArray();
 		relaxed.addAll(relaxations);
 		inputs.put("relaxations", relaxed);
