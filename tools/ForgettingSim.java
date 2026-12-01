@@ -1,4 +1,3 @@
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -25,8 +24,12 @@ import tech.genailabs.tutor.LearningEngine.Topic;
  */
 public class ForgettingSim
 {
-	static final int MARGIN = 5, COMPETENTMIN = 60, EXPERTMIN = 85, DCMIN = 1, DCMAX = 15, CATCHUPMIN = 5, DAYS = 56, BREAK = 14;
-	static final double TARGET = 0.85;
+	// Defaults come from the engine, so tuning them there changes the sim; only the catch-up threshold is a literal (production reads
+	// testu_catchup_mindays with a literal 5 default, LearningEngine ~:3386, no named constant).
+	static final Forgetting.Settings DEFAULTS = Forgetting.settings(k -> null);
+	static final int MARGIN = DEFAULTS.margin, COMPETENTMIN = LearningEngine.DEFAULT_THRESHOLDS[0], EXPERTMIN = LearningEngine.DEFAULT_THRESHOLDS[1];
+	static final int DCMIN = LearningEngine.DC_DEFAULT_MIN, DCMAX = LearningEngine.DC_DEFAULT_MAX, CATCHUPMIN = 5, DAYS = 56, BREAK = 14;
+	static final double TARGET = DEFAULTS.target;
 	static final String REQUIRED = "competent";
 	static final long START = LocalDate.of(2026, 12, 1).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();
 	static final long DAY = 86400000L, HOUR = 3600000L;
@@ -36,7 +39,7 @@ public class ForgettingSim
 	{
 		int day, percent, today, dc;
 		boolean on;
-		String freshness;
+		String freshness, bandtoday;
 	}
 
 	public static void main(String[] args)
@@ -57,6 +60,7 @@ public class ForgettingSim
 
 		System.out.println("Forgetting model simulation: 1 topic, 10 competent questions, required level " + REQUIRED + ", margin " + MARGIN + ", retention target " + TARGET
 			+ ", competentmin/expertmin " + COMPETENTMIN + "/" + EXPERTMIN + ", dc " + DCMIN + ".." + DCMAX + ", catch-up from " + CATCHUPMIN + " days away");
+		System.out.println("Practising learners answer whatever dc-v1 serves (size 1 per day at the default minimum), not a fixed 3 questions.");
 		System.out.println("Evaluated each day at 09:00 before that day's answers. percent = earned level, today = percenttoday (with predicted recall).");
 		print("a  7 on / 7 off, dc-v1 set answered on work days (last two cycles)", a, 28, DAYS);
 		print("b  14 on / 14 off, dc-v1 set answered on work days", b, 0, DAYS);
@@ -86,7 +90,7 @@ public class ForgettingSim
 		System.out.println("c (14x14, one answer each): " + c28.freshness + " on return (day " + ret + ", " + (ret - 13) + " days after the answers, percentToday " + c28.today + " vs earned " + c28.percent + "; spec §3 expects conviene_repasar)");
 		Row c27 = cRows.get(ret - 1);
 		System.out.println("c on day " + c27.day + " (exactly 14 days after the answers): " + c27.freshness + ", percentToday " + c27.today);
-		System.out.println("d (14x14, two spaced answers each): " + d28.freshness + " on return, percentToday " + d28.today);
+		System.out.println("d (14x14, two spaced answers each): " + d28.freshness + " on return, percentToday " + d28.today + ", bandtoday " + d28.bandtoday + " (earned band expert)");
 		if (failures > 0)
 		{
 			System.out.println("ForgettingSim: " + failures + " FAILED");
@@ -120,6 +124,7 @@ public class ForgettingSim
 			r.percent = LearningEngine.percent(t.questions, l);
 			r.today = LearningEngine.percentToday(t.questions, l);
 			String band = LearningEngine.mastery(t.questions, l, COMPETENTMIN, EXPERTMIN).band;
+			r.bandtoday = band == null ? null : r.today >= EXPERTMIN ? "expert" : r.today >= COMPETENTMIN ? "competent" : "beginner"; // same rule as LearningEngine.putToday
 			r.freshness = Forgetting.freshness(l.latest.isEmpty() ? null : r.today, band, REQUIRED, COMPETENTMIN, EXPERTMIN, MARGIN);
 			JSONObject dc = LearningEngine.buildDailyChallenge(c, l, now, req, false, DCMIN, DCMAX, null, away, CATCHUPMIN, TARGET);
 			JSONArray items = (JSONArray) dc.get("items");
