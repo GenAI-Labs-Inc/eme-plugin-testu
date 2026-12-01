@@ -1,6 +1,9 @@
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import tech.genailabs.tutor.Forgetting;
 import tech.genailabs.tutor.LearningEngine.Attempt;
 
@@ -92,6 +95,70 @@ public class ForgettingCheck
 		// determinism and ordering independence of unsorted nulls
 		ok("deterministic", Forgetting.replay(list(good(0), good(3)), "competent").s == s3, "");
 
+		// personal forgetting speed k (spec section 2)
+		Map<String, String> topics = new HashMap<>(), diffs = new HashMap<>();
+		List<Attempt> none = list(on("a", good(0)), on("a", good(0.5)), on("a", wrong(0.9)));
+		topics.put("a", "t1");
+		Forgetting.Speeds sNone = Forgetting.speeds(none, topics, diffs);
+		ok("noGapReviewsK1", sNone.learner == 1 && sNone.of("t1") == 1, sNone.learner + " " + sNone.of("t1"));
+
+		double s0 = Forgetting.W[2]; // first Good: reviewing at t = S gives R0 = 0.9
+		List<Attempt> misses6 = new ArrayList<>();
+		topics = new HashMap<>();
+		for (int i = 0; i < 6; i++)
+		{
+			topics.put("m" + i, "t1");
+			misses6.add(on("m" + i, good(0)));
+			misses6.add(on("m" + i, wrong(s0)));
+		}
+		double km = Forgetting.speeds(misses6, topics, diffs).learner;
+		ok("missesRaiseK", km > 1 && km <= 2 && Math.abs(km - 11 / 5.6) < 1e-3, "" + km);
+
+		List<Attempt> hits6 = new ArrayList<>();
+		for (int i = 0; i < 6; i++)
+		{
+			hits6.add(on("m" + i, good(0)));
+			hits6.add(on("m" + i, good(14)));
+		}
+		double kh = Forgetting.speeds(hits6, topics, diffs).learner;
+		ok("hitsLowerK", kh < 1 && kh >= 0.5, "" + kh);
+
+		topics = new HashMap<>();
+		topics.put("a", "t1");
+		topics.put("b", "t1");
+		List<Attempt> two2 = list(on("a", good(0)), on("a", wrong(s0)), on("b", good(0)), on("b", wrong(s0)));
+		double r0 = Forgetting.recall(Forgetting.replay(list(good(0)), "competent"), new Date(T0.getTime() + (long) (s0 * DAY)), 1);
+		double ksh = Forgetting.speeds(two2, topics, diffs).learner;
+		ok("shrinkage: (5+2)/(5+sum(1-R0))", Math.abs(r0 - 0.9) < 1e-6 && Math.abs(ksh - 7 / (5 + 2 * (1 - r0))) < 1e-9 && Math.abs(ksh - 1.346) < 1e-3, ksh + " r0 " + r0);
+
+		topics = new HashMap<>();
+		List<Attempt> pool = new ArrayList<>();
+		for (int i = 0; i < 3; i++)
+		{
+			topics.put("x" + i, "t2");
+			topics.put("y" + i, "t3");
+			pool.add(on("x" + i, good(0)));
+			pool.add(on("x" + i, wrong(s0)));
+			pool.add(on("y" + i, good(0)));
+			pool.add(on("y" + i, good(14)));
+		}
+		topics.put("z", "t1");
+		pool.add(on("z", good(0)));
+		Forgetting.Speeds sp = Forgetting.speeds(pool, topics, diffs);
+		ok("topicPoolsToLearner: no gap reviews -> learner", sp.of("t1") == sp.learner && sp.of("nope") == sp.learner, sp.of("t1") + " " + sp.learner);
+		ok("topicPoolsToLearner: misses only -> above learner", sp.of("t2") > sp.learner && sp.of("t3") < sp.learner && sp.of("t2") <= 2 && sp.of("t3") >= 0.5, sp.of("t2") + " " + sp.of("t3") + " " + sp.learner);
+		List<Attempt> rev = new ArrayList<>(pool);
+		Collections.reverse(rev);
+		ok("any input order, caller list untouched", Forgetting.speeds(rev, topics, diffs).learner == sp.learner && rev.get(0) == pool.get(pool.size() - 1), "");
+
+		topics = new HashMap<>();
+		topics.put("a", "t1");
+		double kb = Forgetting.speeds(list(on("a", good(0)), on("a", wrong(s0))), topics, diffs).learner;
+		ok("oneBadDay: one miss < 1.2", kb > 1 && kb < 1.2, "" + kb);
+
+		double ku = Forgetting.speeds(list(on("q9", good(0)), on("q9", wrong(s0)), on("a", good(0)), on("a", good(0.5))), topics, diffs).learner;
+		ok("unknownQuestionIgnored", ku == 1, "" + ku);
+
 		if (failures > 0)
 		{
 			System.out.println("ForgettingCheck: " + failures + " FAILED");
@@ -109,6 +176,12 @@ public class ForgettingCheck
 		a.confidence = confidence;
 		a.hintlevel = hint;
 		a.at = new Date(T0.getTime() + (long) (days * DAY));
+		return a;
+	}
+
+	static Attempt on(String question, Attempt a)
+	{
+		a.questionid = question;
 		return a;
 	}
 

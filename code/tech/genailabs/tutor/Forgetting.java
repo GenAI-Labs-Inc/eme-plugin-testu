@@ -1,7 +1,12 @@
 package tech.genailabs.tutor;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import tech.genailabs.tutor.LearningEngine.Attempt;
 
@@ -23,6 +28,8 @@ public final class Forgetting
 	public static final double[] W = { 0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542 };
 
 	public static final int AGAIN = 1, HARD = 2, GOOD = 3; // never Easy
+
+	public static final double K_PRIOR = 5, K_MIN = 0.5, K_MAX = 2;
 
 	static final double STABILITY_MIN = 0.001;
 	static final long DAY_MS = 86400000L;
@@ -116,6 +123,77 @@ public final class Forgetting
 	public static double recallAfter(double s, double days, double k)
 	{
 		return Math.pow(1 + FACTOR * k * Math.max(0, days) / s, -W[20]);
+	}
+
+	/** Personal forgetting speed: learner overall and per topic (topics without gap reviews are absent and fall back to the learner). */
+	public static final class Speeds
+	{
+		public double learner = 1;
+		public Map<String, Double> byTopic = new HashMap<>();
+
+		public double of(String inTopicid)
+		{
+			Double k = byTopic.get(inTopicid);
+			return k == null ? learner : k;
+		}
+	}
+
+	/**
+	 * Spec section 2. A gap review is an answer >= 1 day after the previous dated answer to the same question; R0 is the
+	 * k = 1 recall of the state replayed from that question's earlier answers, a miss is grade Again.
+	 * k_L = (5 + misses) / (5 + sum(1 - R0)); k_LT = (5 * k_L + misses_T) / (5 + sum_T(1 - R0)); both clamped 0.5-2.
+	 * Questions missing from inTopicOfQuestion are ignored; attempts may come in any order (a sorted copy is used).
+	 * ponytail: ratio estimator; hierarchical / global re-fit is a later offline tool
+	 */
+	public static Speeds speeds(List<Attempt> inAll, Map<String, String> inTopicOfQuestion, Map<String, String> inDifficultyOfQuestion)
+	{
+		List<Attempt> sorted = new ArrayList<>();
+		for (Attempt a : inAll)
+		{
+			if (a.at != null && inTopicOfQuestion.get(a.questionid) != null)
+			{
+				sorted.add(a);
+			}
+		}
+		sorted.sort(Comparator.comparing((Attempt a) -> a.at)); // stable
+		Map<String, List<Attempt>> byQuestion = new LinkedHashMap<>();
+		for (Attempt a : sorted)
+		{
+			byQuestion.computeIfAbsent(a.questionid, q -> new ArrayList<>()).add(a);
+		}
+		double misses = 0, expected = 0;
+		Map<String, double[]> topic = new HashMap<>(); // { misses, expected }
+		for (Map.Entry<String, List<Attempt>> e : byQuestion.entrySet())
+		{
+			List<Attempt> list = e.getValue();
+			for (int i = 1; i < list.size(); i++)
+			{
+				Attempt a = list.get(i);
+				if ((a.at.getTime() - list.get(i - 1).at.getTime()) / (double) DAY_MS < 1.0)
+				{
+					continue;
+				}
+				double r0 = recall(replay(list.subList(0, i), inDifficultyOfQuestion.get(e.getKey())), a.at, 1);
+				double miss = grade(a) == AGAIN ? 1 : 0;
+				misses += miss;
+				expected += 1 - r0;
+				double[] t = topic.computeIfAbsent(inTopicOfQuestion.get(e.getKey()), x -> new double[2]);
+				t[0] += miss;
+				t[1] += 1 - r0;
+			}
+		}
+		Speeds out = new Speeds();
+		out.learner = clampK((K_PRIOR + misses) / (K_PRIOR + expected));
+		for (Map.Entry<String, double[]> e : topic.entrySet())
+		{
+			out.byTopic.put(e.getKey(), clampK((K_PRIOR * out.learner + e.getValue()[0]) / (K_PRIOR + e.getValue()[1])));
+		}
+		return out;
+	}
+
+	static double clampK(double k)
+	{
+		return Math.min(K_MAX, Math.max(K_MIN, k));
 	}
 
 	static double initialD(double g)
