@@ -210,6 +210,19 @@ public class ForgettingCheck
 		ok("stillAway: block to yesterday -> today", LocalDate.parse("2026-11-26").equals(rday(rs, 5)), rday(rs, 5));
 		StreakCalc.In rg = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25");
 		ok("shortGapNoReturn", rday(rg, 5) == null, rday(rg, 5));
+		StreakCalc.In rp = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25");
+		StreakCalc.Pause pz = new StreakCalc.Pause();
+		pz.id = "p";
+		pz.from = LocalDate.parse("2026-11-12");
+		pz.to = LocalDate.parse("2026-11-17"); // Thu..Tue over an org-rest weekend: 4 counted days
+		rp.pauses.add(pz);
+		ok("pauseOverWeekend: 4 counted days < 5 -> no return", rday(rp, 5) == null && rday(rp, 4) != null, rday(rp, 5));
+		rp.done.clear();
+		rp.done.addAll(rin("2026-11-09", "2026-11-10", "2026-11-11").done);
+		rp.today = LocalDate.parse("2026-11-18");
+		StreakCalc.Out po = StreakCalc.compute(rp);
+		ok("pauseOverWeekend: counted days == daysAway, return = today when block runs to yesterday",
+			po.daysAway == 4 && LocalDate.parse("2026-11-18").equals(rday(rp, po.daysAway)) && rday(rp, po.daysAway + 1) == null, po.daysAway);
 		ok("noDoneNoReturn", rday(rin(), 5) == null, rday(rin(), 5));
 
 		// upkeep (today 2026-11-26, return 2026-11-23, grace 2)

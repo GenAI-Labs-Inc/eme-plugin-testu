@@ -264,9 +264,9 @@ public final class Forgetting
 				count = 0;
 				after = d;
 			}
-			else if (!"rest".equals(s))
+			else if (!"rest".equals(s) && !StreakCalc.orgRestDay(in, d))
 			{
-				count++; // missed, protected, paused, shiftrest
+				count++; // missed, protected, paused, shiftrest: exactly StreakCalc.daysAway's rule (a pause over an org rest day is passed over)
 			}
 		}
 	}
