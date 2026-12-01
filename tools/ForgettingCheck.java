@@ -68,6 +68,12 @@ public class ForgettingCheck
 		double sa = Forgetting.replay(sdAgain, "competent").s;
 		ok("same day Again: S shrinks (same-day formula, not lapse)", sa < s1 && sa > 0, "" + sa);
 
+		// py-fsrs 6.3.4 _short_term_stability floors Hard, Good and Easy at 1 (only Again can shrink S same-day)
+		List<Attempt> sdHard = list(good(0), att(true, "notsure", 0, 0));
+		sdHard.get(1).at = new Date(T0.getTime() + 10 * 60000L);
+		double sh = Forgetting.replay(sdHard, "competent").s;
+		ok("same day Hard: floored at 1 like py-fsrs, S == single Good", sh == s1, sh + " vs " + s1);
+
 		// noDateSkipped
 		Attempt nd = good(0);
 		nd.at = null;
