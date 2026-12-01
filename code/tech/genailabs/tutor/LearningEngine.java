@@ -4258,10 +4258,7 @@ public class LearningEngine
 	{
 		Searcher searcher = fieldArchive.getSearcher("tutormasteryday");
 		SimpleDateFormat dayKey = new SimpleDateFormat("yyyyMMdd");
-		ZoneId zone = (ZoneId) orgZone()[0];
-		java.time.LocalDate today = java.time.LocalDate.now(zone);
-		Date nowDate = new Date();
-		int margin = forgetting().margin;
+		// No level today / freshness / k here: tutormastery holds the current state; a daily snapshot is a follow-up before any trend reads these fields.
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())
@@ -4295,13 +4292,6 @@ public class LearningEngine
 					continue;
 				}
 				Learner upto = learner(e.getKey(), sorted.subList(0, i + 1));
-				// Level today / freshness only on the row of today's org-local day; other days keep what they hold (no backfill).
-				boolean isToday = a.at.toInstant().atZone(zone).toLocalDate().equals(today);
-				if (isToday)
-				{
-					upto.jobroles = jobrolesOfUser(e.getKey());
-					annotate(c, upto, nowDate);
-				}
 				for (String topicid : touched)
 				{
 					Topic t = c.topics.get(topicid);
@@ -4328,10 +4318,6 @@ public class LearningEngine
 					row.setValue("day", a.at);
 					row.setValue("level", m.band);
 					row.setValue("masterypercent", m.percent);
-					if (isToday)
-					{
-						setToday(row, t.questions, m, upto, t, requiredLevel(topicid, upto.jobroles), margin);
-					}
 					tosave.add(row);
 					keep.add(id);
 				}
