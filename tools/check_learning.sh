@@ -251,7 +251,7 @@ TOPICS = [t["id"] for t in st0["topics"]]
 T, T2 = TOPICS[0], TOPICS[1]
 SEQ, SECTION_OF, SECTIONS, ITEM = {}, {}, {}, {}
 for tid in TOPICS:
-    items = must("learn full", nxt(mode="learn", topicid=tid, size=100))  # explicit size: learn now caps at testu_learn_size["items"]
+    items = must("learn full", nxt(mode="learn", topicid=tid, size=100))["items"]  # explicit size: learn now caps at testu_learn_size
     SEQ[tid] = [i["questionid"] for i in items]
     for i in items:
         SECTION_OF[i["questionid"]] = i["sectionid"]
