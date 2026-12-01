@@ -165,6 +165,7 @@ public class LearningEngineCheck
 		certificationChecks();
 		targetChecks();
 		catchupChecks();
+		percentTodayChecks();
 
 		System.out.println(failures == 0 ? "ok: LearningEngineCheck all passed" : "FAIL: " + failures + " LearningEngineCheck assertion(s)");
 		System.exit(failures == 0 ? 0 : 1);
@@ -1386,6 +1387,26 @@ public class LearningEngineCheck
 	}
 
 	// ---- fixtures: 2 topics x 10 questions (one section each), both required, min 5 / max 20
+
+	static void percentTodayChecks()
+	{
+		Content c = content(1, 4);
+		Topic t = c.topics.get("t1");
+		List<Attempt> at = new ArrayList<>();
+		for (int i = 1; i <= 4; i++)
+		{
+			at.add(attempt("t1q" + i, "learn", true, "confident", 0, 14 * 24));
+		}
+		Learner l = learner(at);
+		ok("percentTodayNoRecall: empty recall -> percentToday == percent", l.recall.isEmpty() && LearningEngine.percentToday(t.questions, l) == LearningEngine.percent(t.questions, l), LearningEngine.percentToday(t.questions, l));
+		int before = LearningEngine.percent(t.questions, l);
+		LearningEngine.annotate(c, l, NOW);
+		ok("percentTodayDecays: 14 days later < percent, percent unchanged", LearningEngine.percentToday(t.questions, l) < before && LearningEngine.percent(t.questions, l) == before && l.speeds != null && l.recall.size() == 4,
+			LearningEngine.percentToday(t.questions, l) + " vs " + before);
+		Learner fresh = learner(new ArrayList<>());
+		LearningEngine.annotate(c, fresh, NOW);
+		ok("annotate: unanswered questions stay absent (R = 1)", fresh.recall.isEmpty() && LearningEngine.percentToday(t.questions, fresh) == 0, "");
+	}
 
 	static Content content()
 	{

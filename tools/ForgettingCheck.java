@@ -159,6 +159,38 @@ public class ForgettingCheck
 		double ku = Forgetting.speeds(list(on("q9", good(0)), on("q9", wrong(s0)), on("a", good(0)), on("a", good(0.5))), topics, diffs).learner;
 		ok("unknownQuestionIgnored", ku == 1, "" + ku);
 
+		// freshness (competentmin 60, expertmin 85, margin 5)
+		ok("freshness competent pt 56 -> al_dia", "al_dia".equals(Forgetting.freshness(56, "competent", null, 60, 85, 5)), "");
+		ok("freshness competent pt 54 -> conviene_repasar", "conviene_repasar".equals(Forgetting.freshness(54, "competent", null, 60, 85, 5)), "");
+		ok("freshness competent required competent pt 54 -> necesita_repaso", "necesita_repaso".equals(Forgetting.freshness(54, "competent", "competent", 60, 85, 5)), "");
+		ok("freshness expert required competent pt 82 -> al_dia", "al_dia".equals(Forgetting.freshness(82, "expert", "competent", 60, 85, 5)), "");
+		ok("freshness expert required competent pt 78 -> conviene_repasar", "conviene_repasar".equals(Forgetting.freshness(78, "expert", "competent", 60, 85, 5)), "");
+		ok("freshness band null -> null", Forgetting.freshness(0, null, "competent", 60, 85, 5) == null, "");
+		ok("noRequiredNoNecesita", "conviene_repasar".equals(Forgetting.freshness(10, "competent", null, 60, 85, 5)), "");
+		ok("belowRequiredOutOfScope", !"necesita_repaso".equals(Forgetting.freshness(20, "beginner", "competent", 60, 85, 5)), "");
+
+		// settings
+		Forgetting.Settings bad = Forgetting.settings(id -> "abc");
+		ok("settingsFallback: all defaults + reasons", bad.margin == 5 && bad.graceDays == 2 && bad.preshiftHour == 18 && bad.target == 0.85 && "noshow".equals(bad.alerts)
+			&& "required".equals(bad.scope) && "console".equals(bad.notify) && bad.preshift && !bad.reasons.isEmpty(), bad.reasons);
+		Forgetting.Settings blank = Forgetting.settings(id -> null);
+		ok("settings blank -> defaults, no reasons", blank.margin == 5 && blank.reasons.isEmpty() && Forgetting.settings(id -> "  ").reasons.isEmpty(), blank.reasons);
+		Map<String, String> cfg = new HashMap<>();
+		cfg.put("testu_retention_target", "1.5");
+		cfg.put("testu_readiness_alerts", "maybe");
+		cfg.put("testu_freshness_margin", "7");
+		cfg.put("testu_preshift_nudge", "off");
+		cfg.put("testu_readiness_scope", "critical");
+		cfg.put("testu_readiness_graceday", "15");
+		Forgetting.Settings s7 = Forgetting.settings(cfg::get);
+		ok("settings: target 1.5 -> 0.85, alerts maybe -> noshow, margin 7, nudge off, scope critical, grace 15 -> 2",
+			s7.target == 0.85 && "noshow".equals(s7.alerts) && s7.margin == 7 && !s7.preshift && "critical".equals(s7.scope) && s7.graceDays == 2 && s7.reasons.size() == 3, s7.reasons);
+		cfg.put("testu_readiness_graceday", "14");
+		cfg.put("testu_retention_target", "0.9");
+		cfg.put("testu_preshift_nudge", "false");
+		Forgetting.Settings s8 = Forgetting.settings(cfg::get);
+		ok("settings: grace 14, target 0.9, nudge false", s8.graceDays == 14 && s8.target == 0.9 && !s8.preshift, "");
+
 		if (failures > 0)
 		{
 			System.out.println("ForgettingCheck: " + failures + " FAILED");

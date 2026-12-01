@@ -501,6 +501,7 @@ public class TestULearningModule extends TestUBaseModule
 		Data urec = freshUser(getMediaArchive(inReq), inUser);
 		LearningEngine.Learner learner = engine.loadLearner(inUser.getId(), LearningEngine.jobrolesOf(urec), LearningEngine.primaryJobroleOf(urec));
 		engine.applyProfiles(content, learner);
+		LearningEngine.annotate(content, learner, new Date());
 		return new Object[] {engine, content, learner};
 	}
 
@@ -516,6 +517,7 @@ public class TestULearningModule extends TestUBaseModule
 		LearningEngine.Content content = engine.loadContent(visibleTopicsFor(archive, urec));
 		LearningEngine.Learner learner = engine.loadLearner(urec.getId(), LearningEngine.jobrolesOf(urec), LearningEngine.primaryJobroleOf(urec));
 		engine.applyProfiles(content, learner);
+		LearningEngine.annotate(content, learner, new Date());
 		return new Object[] {engine, content, learner};
 	}
 

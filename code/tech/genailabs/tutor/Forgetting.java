@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import tech.genailabs.tutor.LearningEngine.Attempt;
 
@@ -189,6 +190,120 @@ public final class Forgetting
 			out.byTopic.put(e.getKey(), clampK((K_PRIOR * out.learner + e.getValue()[0]) / (K_PRIOR + e.getValue()[1])));
 		}
 		return out;
+	}
+
+	/** Org settings of the forgetting model (catalog settings; blank = default silently, invalid = default plus a reason). */
+	public static final class Settings
+	{
+		public int margin = 5, graceDays = 2, preshiftHour = 18;
+		public double target = 0.85;
+		public String alerts = "noshow", scope = "required", notify = "console"; // email behaves as console until the supervisor mapping exists
+		public boolean preshift = true;
+		public List<String> reasons = new ArrayList<>(); // e.g. "testu_retention_target_invalid"
+	}
+
+	public static Settings settings(Function<String, String> inSetting)
+	{
+		Settings s = new Settings();
+		s.margin = intSetting(inSetting, "testu_freshness_margin", 5, 0, 20, s.reasons);
+		s.graceDays = intSetting(inSetting, "testu_readiness_graceday", 2, 0, 14, s.reasons);
+		s.preshiftHour = intSetting(inSetting, "testu_preshift_hour", 18, 0, 23, s.reasons);
+		String t = value(inSetting, "testu_retention_target");
+		if (t != null)
+		{
+			try
+			{
+				double d = Double.parseDouble(t);
+				if (d >= 0.70 && d <= 0.95)
+				{
+					s.target = d;
+				}
+				else
+				{
+					s.reasons.add("testu_retention_target_invalid");
+				}
+			}
+			catch (NumberFormatException e)
+			{
+				s.reasons.add("testu_retention_target_invalid");
+			}
+		}
+		s.alerts = choice(inSetting, "testu_readiness_alerts", s.alerts, s.reasons, "off", "confirmed", "noshow", "all");
+		s.scope = choice(inSetting, "testu_readiness_scope", s.scope, s.reasons, "required", "critical");
+		s.notify = choice(inSetting, "testu_readiness_notify", s.notify, s.reasons, "console", "email");
+		String p = choice(inSetting, "testu_preshift_nudge", "on", s.reasons, "on", "off", "true", "false");
+		s.preshift = "on".equals(p) || "true".equals(p);
+		return s;
+	}
+
+	private static String value(Function<String, String> inSetting, String inId)
+	{
+		String v = inSetting.apply(inId);
+		return v == null || v.isBlank() ? null : v.trim();
+	}
+
+	private static int intSetting(Function<String, String> inSetting, String inId, int inDefault, int inMin, int inMax, List<String> inReasons)
+	{
+		String v = value(inSetting, inId);
+		if (v == null)
+		{
+			return inDefault;
+		}
+		try
+		{
+			int i = Integer.parseInt(v);
+			if (i >= inMin && i <= inMax)
+			{
+				return i;
+			}
+		}
+		catch (NumberFormatException e)
+		{
+			// falls through to the reason
+		}
+		inReasons.add(inId + "_invalid");
+		return inDefault;
+	}
+
+	private static String choice(Function<String, String> inSetting, String inId, String inDefault, List<String> inReasons, String... inAllowed)
+	{
+		String v = value(inSetting, inId);
+		if (v == null)
+		{
+			return inDefault;
+		}
+		for (String a : inAllowed)
+		{
+			if (a.equals(v))
+			{
+				return a;
+			}
+		}
+		inReasons.add(inId + "_invalid");
+		return inDefault;
+	}
+
+	/**
+	 * Freshness of a topic or subtopic (spec section 3): "al_dia" | "conviene_repasar" | "necesita_repaso" | null (nothing answered).
+	 * al_dia: level today >= lower bound of the earned band - margin. necesita_repaso (wins): level today < lower bound of the
+	 * required level - margin, only while the earned band >= required (a learner below it is covered by requiredgaps).
+	 */
+	public static String freshness(Integer inPercentToday, String inBand, String inRequired, int inCompetentmin, int inExpertmin, int inMargin)
+	{
+		if (inPercentToday == null || inBand == null)
+		{
+			return null;
+		}
+		if (inRequired != null && LearningEngine.levelIndex(inBand) >= LearningEngine.levelIndex(inRequired) && inPercentToday < lowerBound(inRequired, inCompetentmin, inExpertmin) - inMargin)
+		{
+			return "necesita_repaso";
+		}
+		return inPercentToday >= lowerBound(inBand, inCompetentmin, inExpertmin) - inMargin ? "al_dia" : "conviene_repasar";
+	}
+
+	private static int lowerBound(String inLevel, int inCompetentmin, int inExpertmin)
+	{
+		return "expert".equals(inLevel) ? inExpertmin : "competent".equals(inLevel) ? inCompetentmin : 0;
 	}
 
 	static double clampK(double k)

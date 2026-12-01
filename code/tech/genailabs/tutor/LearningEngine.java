@@ -488,6 +488,8 @@ public class LearningEngine
 		public List<EvalAttempt> evaluations = new ArrayList<>(); // the learner's evaluation attempts, oldest first (loadLearner)
 		public Map<String, CertRow> certifications = new HashMap<>(); // by topic id (loadLearner)
 		public Map<String, TargetRow> targets = new HashMap<>(); // by topic id (loadLearner)
+		public Map<String, Double> recall = new HashMap<>(); // questionid -> predicted recall today (annotate); absent = 1.0
+		public Forgetting.Speeds speeds; // null until annotated
 		public int daysAway; // consecutive missed/paused/rest days before today (StreakCalc); set by the caller before dailyChallenge, 0 = none
 	}
 
@@ -759,6 +761,49 @@ public class LearningEngine
 			ws400 += q.weight * Math.round(400 * score(inLearner.latest.get(q.id)));
 		}
 		return w == 0 ? 0 : (int) Math.round(ws400 / (4.0 * w)); // 100 x (ws400 / 400) / w
+	}
+
+	/** percent() with every score multiplied by the predicted recall today (Learner.recall, absent = 1); equals percent() when recall is empty. */
+	public static int percentToday(Collection<Question> inScope, Learner inLearner)
+	{
+		long w = 0, ws400 = 0;
+		for (Question q : inScope)
+		{
+			Double r = inLearner.recall.get(q.id);
+			w += q.weight;
+			ws400 += q.weight * Math.round(400 * score(inLearner.latest.get(q.id)) * (r == null ? 1.0 : r));
+		}
+		return w == 0 ? 0 : (int) Math.round(ws400 / (4.0 * w));
+	}
+
+	/** Forgetting model (spec 2026-11-30): fills l.speeds and l.recall (R today per answered question of c, any mode). Never touches earned level. */
+	public static void annotate(Content c, Learner l, Date inNow)
+	{
+		Map<String, String> topicOf = new HashMap<>(), difficultyOf = new HashMap<>();
+		for (Question q : c.questions.values())
+		{
+			topicOf.put(q.id, q.topicid);
+			difficultyOf.put(q.id, q.difficulty);
+		}
+		l.speeds = Forgetting.speeds(l.attempts, topicOf, difficultyOf);
+		Map<String, List<Attempt>> byQuestion = new HashMap<>();
+		for (Attempt a : l.attempts) // oldest first
+		{
+			if (a.questionid != null && c.questions.containsKey(a.questionid))
+			{
+				byQuestion.computeIfAbsent(a.questionid, x -> new ArrayList<>()).add(a);
+			}
+		}
+		l.recall.clear();
+		for (Map.Entry<String, List<Attempt>> e : byQuestion.entrySet())
+		{
+			Question q = c.questions.get(e.getKey());
+			Forgetting.State st = Forgetting.replay(e.getValue(), q.difficulty);
+			if (st != null)
+			{
+				l.recall.put(q.id, Forgetting.recall(st, inNow, l.speeds.of(q.topicid)));
+			}
+		}
 	}
 
 	public static int levelIndex(String inLevel)
@@ -3876,6 +3921,9 @@ public class LearningEngine
 		o.put("requiredlevel", required);
 		o.put("meetsrequirement", required == null ? null : levelIndex(m.band) >= levelIndex(required) && (!"expert".equals(required) || m.evidence));
 		o.put("expertevidence", evidence(m));
+		Forgetting.Settings fs = Forgetting.settings(this::setting);
+		putToday(o, t.questions, m, l, t.competentmin, t.expertmin, required, fs.margin);
+		o.put("forgettingk", l.speeds == null ? null : Double.valueOf(Math.round(100 * l.speeds.of(t.id)) / 100.0));
 		o.put("position", t.position);
 		o.put("profile", t.profile);
 		o.put("profilename", t.profilename);
@@ -3927,6 +3975,7 @@ public class LearningEngine
 			so.put("masterypercent", sm.percent);
 			so.put("band", sm.band);
 			so.put("expertevidence", evidence(sm));
+			putToday(so, s.questions, sm, l, t.competentmin, t.expertmin, required, fs.margin);
 			JSONObject st = inStates == null ? null : inStates.get(s.id);
 			if (st != null)
 			{
@@ -3936,6 +3985,15 @@ public class LearningEngine
 		}
 		o.put("sections", sections);
 		return o;
+	}
+
+	/** percenttoday, bandtoday (same thresholds as the earned band; null with it) and freshness. */
+	private static void putToday(JSONObject o, Collection<Question> inScope, Mastery m, Learner l, int inCompetentmin, int inExpertmin, String inRequired, int inMargin)
+	{
+		int pt = percentToday(inScope, l);
+		o.put("percenttoday", pt);
+		o.put("bandtoday", m.band == null ? null : pt >= inExpertmin ? "expert" : pt >= inCompetentmin ? "competent" : "beginner");
+		o.put("freshness", Forgetting.freshness(pt, m.band, inRequired, inCompetentmin, inExpertmin, inMargin));
 	}
 
 	private static JSONObject evidence(Mastery m)
