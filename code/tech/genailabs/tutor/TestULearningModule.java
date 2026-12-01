@@ -33,6 +33,7 @@ public class TestULearningModule extends TestUBaseModule
 		Data urec = freshUser(getMediaArchive(inReq), user);
 		LearningEngine.Learner learner = engine.loadLearner(user.getId(), LearningEngine.jobrolesOf(urec), LearningEngine.primaryJobroleOf(urec));
 		engine.applyProfiles(content, learner);
+		LearningEngine.annotate(content, learner, new Date());
 		String topicid = param(inReq, "topicid");
 		if (topicid != null && !content.topics.containsKey(topicid))
 		{
