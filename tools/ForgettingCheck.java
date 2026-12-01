@@ -208,7 +208,19 @@ public class ForgettingCheck
 		StreakCalc.In rm = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-23");
 		ok("returnFromMissedOnly (later short block ignored)", LocalDate.parse("2026-11-23").equals(rday(rm, 5)), rday(rm, 5));
 		StreakCalc.In rs = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13");
-		ok("stillAway: block to yesterday -> today", LocalDate.parse("2026-11-26").equals(rday(rs, 5)), rday(rs, 5));
+		ok("stillAway: missed block to yesterday, nothing done today -> null", rday(rs, 5) == null, rday(rs, 5));
+		rs.done.add(LocalDate.parse("2026-11-26"));
+		ok("missed block to yesterday, done today -> today", LocalDate.parse("2026-11-26").equals(rday(rs, 5)), rday(rs, 5));
+		StreakCalc.In rq = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13");
+		StreakCalc.Pause pq = new StreakCalc.Pause();
+		pq.id = "q";
+		pq.from = LocalDate.parse("2026-11-16");
+		pq.to = LocalDate.parse("2026-11-30");
+		rq.pauses.add(pq);
+		ok("stillAway: today still paused -> null", rday(rq, 5) == null, rday(rq, 5));
+		StreakCalc.In ry = rin("2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10");
+		ry.shifts.add(shift("2026-11-01", "2026-11-11", 14, 14)); // off 11-11..11-24, on from 11-25
+		ok("shift resumed yesterday, no activity -> yesterday", LocalDate.parse("2026-11-25").equals(rday(ry, 5)), rday(ry, 5));
 		StreakCalc.In rg = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25");
 		ok("shortGapNoReturn", rday(rg, 5) == null, rday(rg, 5));
 		StreakCalc.In rp = rin("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25");
@@ -222,9 +234,30 @@ public class ForgettingCheck
 		rp.done.addAll(rin("2026-11-09", "2026-11-10", "2026-11-11").done);
 		rp.today = LocalDate.parse("2026-11-18");
 		StreakCalc.Out po = StreakCalc.compute(rp);
-		ok("pauseOverWeekend: counted days == daysAway, return = today when block runs to yesterday",
+		ok("pauseOverWeekend: counted days == daysAway, expected-back day = today",
 			po.daysAway == 4 && LocalDate.parse("2026-11-18").equals(rday(rp, po.daysAway)) && rday(rp, po.daysAway + 1) == null, po.daysAway);
 		ok("noDoneNoReturn", rday(rin(), 5) == null, rday(rin(), 5));
+
+		// returnDay + upkeep end to end: 14x14, off 11-10..11-23, on from 11-24, nothing done since (today 11-26, grace 2)
+		StreakCalc.In ee = rin("2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09");
+		ee.shifts.add(shift("2026-11-01", "2026-11-10", 14, 14));
+		LocalDate eret = rday(ee, 5);
+		Map<String, Object> est = new HashMap<>();
+		est.put("freshness", "conviene_repasar"); est.put("band", "competent"); est.put("requiredlevel", "competent");
+		LearningEngine.Learner nobody = LearningEngine.learner("u", List.of());
+		String[] eu = Forgetting.upkeep(Forgetting.facts(est, List.of("q1"), nobody, null, false), eret, ee.today, Forgetting.shiftStartsTomorrow(ee), set("noshow", "required"));
+		ok("e2e no-show after shift -> action b", LocalDate.parse("2026-11-24").equals(eret) && "action".equals(eu[0]) && "b".equals(eu[1]), eret + " " + java.util.Arrays.toString(eu));
+		eu = Forgetting.upkeep(Forgetting.facts(est, List.of("q1"), nobody, null, true), eret, ee.today, Forgetting.shiftStartsTomorrow(ee), set("noshow", "required"));
+		ok("e2e catch-up finished -> not b", !"b".equals(eu[1]), java.util.Arrays.toString(eu));
+
+		// rule (d): shift starts tomorrow (office learner, Sat/Sun org rest; 2026-11-22 is a Sunday)
+		Forgetting.TopicFacts fn = tf("necesita_repaso", "competent", "competent", false);
+		StreakCalc.In mon = rin();
+		mon.today = LocalDate.parse("2026-11-23");
+		ok("d: Mon -> Tue workdays -> no d", !Forgetting.shiftStartsTomorrow(mon) && !"d".equals(Forgetting.upkeep(fn, null, mon.today, Forgetting.shiftStartsTomorrow(mon), set("all", "required"))[1]), "");
+		StreakCalc.In sun = rin();
+		sun.today = LocalDate.parse("2026-11-22");
+		ok("d: Sun (org rest) -> Mon workday -> d", Forgetting.shiftStartsTomorrow(sun) && "d".equals(Forgetting.upkeep(fn, null, sun.today, Forgetting.shiftStartsTomorrow(sun), set("all", "required"))[1]), "");
 
 		// upkeep (today 2026-11-26, return 2026-11-23, grace 2)
 		LocalDate today = LocalDate.parse("2026-11-26"), ret = LocalDate.parse("2026-11-23");
@@ -307,6 +340,16 @@ public class ForgettingCheck
 			in.done.add(LocalDate.parse(d));
 		}
 		return in;
+	}
+
+	static StreakCalc.Shift shift(String validfrom, String anchor, int on, int off)
+	{
+		StreakCalc.Shift s = new StreakCalc.Shift();
+		s.validfrom = LocalDate.parse(validfrom);
+		s.anchor = LocalDate.parse(anchor);
+		s.on = on;
+		s.off = off;
+		return s;
 	}
 
 	static LocalDate rday(StreakCalc.In in, int min)

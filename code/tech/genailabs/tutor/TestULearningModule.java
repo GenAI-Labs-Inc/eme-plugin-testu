@@ -3320,7 +3320,7 @@ public class TestULearningModule extends TestUBaseModule
 		java.time.LocalDate today = LearningEngine.challengeDate(now, zone);
 		StreakCalc.In sin = streakInput(engine, archive, l.userid, today, l.attempts, null);
 		java.time.LocalDate ret = Forgetting.returnDay(StreakCalc.compute(sin), sin, LearningEngine.sizeSetting(engine.setting("testu_catchup_mindays"), 5, 1, 60));
-		boolean workTomorrow = StreakCalc.skipKind(sin, today.plusDays(1)) == null;
+		boolean shiftTomorrow = Forgetting.shiftStartsTomorrow(sin);
 		Date start = ret == null ? null : Date.from(ret.atStartOfDay(zone).toInstant());
 		boolean catchupFinished = ret != null && catchupFinished(archive, l.userid, ret, l.attempts);
 		for (LearningEngine.Topic t : c.topics.values())
@@ -3330,7 +3330,7 @@ public class TestULearningModule extends TestUBaseModule
 			{
 				continue;
 			}
-			String[] u = Forgetting.upkeep(Forgetting.facts(st, LearningEngine.ids(t.questions), l, start, catchupFinished), ret, today, workTomorrow, inSettings);
+			String[] u = Forgetting.upkeep(Forgetting.facts(st, LearningEngine.ids(t.questions), l, start, catchupFinished), ret, today, shiftTomorrow, inSettings);
 			st.put("upkeep", u == null ? null : u[0]);
 			st.put("upkeepreason", u == null ? null : u[1]);
 		}

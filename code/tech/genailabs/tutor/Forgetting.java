@@ -32,6 +32,9 @@ public final class Forgetting
 
 	public static final int AGAIN = 1, HARD = 2, GOOD = 3; // never Easy
 
+	/** Default retention target (testu_retention_target). */
+	public static final double DEFAULT_TARGET = 0.85;
+
 	public static final double K_PRIOR = 5, K_MIN = 0.5, K_MAX = 2;
 
 	static final double STABILITY_MIN = 0.001;
@@ -198,7 +201,7 @@ public final class Forgetting
 	public static final class Settings
 	{
 		public int margin = 5, graceDays = 2, preshiftHour = 18;
-		public double target = 0.85;
+		public double target = DEFAULT_TARGET;
 		public String alerts = "noshow", scope = "required", notify = "console"; // email behaves as console until the supervisor mapping exists
 		public boolean preshift = true;
 		public List<String> reasons = new ArrayList<>(); // e.g. "testu_retention_target_invalid"
@@ -239,14 +242,19 @@ public final class Forgetting
 	}
 
 	/**
-	 * The learner's return (spec section 5): the day the catch-up trigger fires after the latest away block of at least inMinDays
-	 * counted days. Counting as StreakCalc.daysAway: missed, protected, paused and shift-rest days count; org rest days are passed over
-	 * without counting or ending the block. Returns the first day after that block that is neither in it nor an org rest day (the day
-	 * the learner finished a Daily Challenge again), today when the block runs to yesterday, null when no block qualifies.
+	 * The learner's return (spec section 5), one definition for rules a/b/c and display. Finds the latest away block of at least
+	 * inMinDays counted days, counting as StreakCalc.daysAway: missed, protected, paused and shift-rest days count; org rest days are
+	 * passed over without counting or ending the block.
+	 * - Block with a paused or shift-rest day: the expected-back day, whether or not the learner did anything = the first day after the
+	 *   block's last paused/shift-rest day that is neither a skip day (StreakCalc.skipKind) nor an org rest day; null when that day is
+	 *   after today (not back yet).
+	 * - Block of only missed (and protected) days: the first done day after the block; null when none.
+	 * Null when no block qualifies.
 	 */
 	public static LocalDate returnDay(StreakCalc.Out o, StreakCalc.In in, int inMinDays)
 	{
-		LocalDate after = in.today; // first non-block, non-rest day after the block being walked
+		LocalDate after = in.today; // first day after the block being walked (a done day, or today)
+		LocalDate lastSkip = null; // the block's latest paused/shiftrest day
 		int count = 0;
 		for (LocalDate d = in.today.minusDays(1); ; d = d.minusDays(1))
 		{
@@ -255,20 +263,46 @@ public final class Forgetting
 			{
 				if (count >= inMinDays)
 				{
-					return after;
+					return lastSkip != null ? expectedBack(in, lastSkip) : in.done.contains(after) ? after : null;
 				}
 				if (s == null)
 				{
 					return null;
 				}
 				count = 0;
+				lastSkip = null;
 				after = d;
+				continue;
 			}
-			else if (!"rest".equals(s) && !StreakCalc.orgRestDay(in, d))
+			if (lastSkip == null && ("paused".equals(s) || "shiftrest".equals(s)))
+			{
+				lastSkip = d; // walking back: the first one met is the latest
+			}
+			if (!"rest".equals(s) && !StreakCalc.orgRestDay(in, d))
 			{
 				count++; // missed, protected, paused, shiftrest: exactly StreakCalc.daysAway's rule (a pause over an org rest day is passed over)
 			}
 		}
+	}
+
+	/** First day after inLastSkip that is neither a skip day nor an org rest day; null when it is after today. */
+	private static LocalDate expectedBack(StreakCalc.In in, LocalDate inLastSkip)
+	{
+		for (LocalDate d = inLastSkip.plusDays(1); !d.isAfter(in.today); d = d.plusDays(1))
+		{
+			if (StreakCalc.skipKind(in, d) == null && !StreakCalc.orgRestDay(in, d))
+			{
+				return d;
+			}
+		}
+		return null;
+	}
+
+	/** Rule (d)'s "shift starts tomorrow": today is a skip or org rest day and tomorrow is neither. */
+	public static boolean shiftStartsTomorrow(StreakCalc.In in)
+	{
+		LocalDate t = in.today.plusDays(1);
+		return (StreakCalc.skipKind(in, in.today) != null || StreakCalc.orgRestDay(in, in.today)) && StreakCalc.skipKind(in, t) == null && !StreakCalc.orgRestDay(in, t);
 	}
 
 	/** What the upkeep rules read about one learner x topic (the caller fills it; "since the return" flags are false without a return). */
@@ -313,7 +347,7 @@ public final class Forgetting
 	 * required level without rule (a) or (c) (requiredgaps covers that). Precedence a > c > b > d > review > ok; alert levels gate the rules:
 	 * confirmed a, c; noshow adds b; all adds d; off never gives action.
 	 */
-	public static String[] upkeep(TopicFacts f, LocalDate inReturn, LocalDate inToday, boolean inWorkTomorrow, Settings s)
+	public static String[] upkeep(TopicFacts f, LocalDate inReturn, LocalDate inToday, boolean inShiftStartsTomorrow, Settings s)
 	{
 		if (f.required == null || ("critical".equals(s.scope) && !f.critical))
 		{
@@ -341,7 +375,7 @@ public final class Forgetting
 		{
 			return new String[] { "action", "b" };
 		}
-		if (lvl >= 3 && necesita && inWorkTomorrow && !reviewDone)
+		if (lvl >= 3 && necesita && inShiftStartsTomorrow && !reviewDone)
 		{
 			return new String[] { "action", "d" };
 		}
