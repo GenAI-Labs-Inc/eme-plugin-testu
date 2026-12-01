@@ -51,6 +51,7 @@ public class LearningEngine
 	public static final long UNTIMED_WINDOW_MS = 24L * 3600 * 1000;
 
 	protected final MediaArchive fieldArchive;
+	private Forgetting.Settings fieldForgetting;
 
 	public LearningEngine(MediaArchive inArchive)
 	{
@@ -86,6 +87,7 @@ public class LearningEngine
 		public Integer position;
 		public String profile, profilename, previoustopic, afterfinish = "keep", assignedlevel;
 		public boolean mandatory, requiresprevious, locked, finished, removed;
+		public boolean critical; // entitytopic.critical, admin-only flag: readiness scope "critical"
 		// Evaluation Mode: the topic's current blueprint (null before loadContent / in pure fixtures = not configured), whether the
 		// learner's merged profile row requires the pass, and the evaluation-reserved questions (outside the learning sequence).
 		public Blueprint blueprint;
@@ -234,6 +236,7 @@ public class LearningEngine
 			topic.requiredlevel = effective[1];
 			topic.policyreason = effective[2];
 			topic.policyversion = policy == null ? 0 : intOr(policy.get("policyversion"), 0);
+			topic.critical = "true".equals(td.get("critical"));
 			topic.blueprint = blueprintOf(blueprints.get(topic.id), topic.id);
 			// Blank = org default. eMe stores a cleared number field as 0, so <= 0 also means "no override".
 			// The resulting pair must still satisfy 1 <= competentmin < expertmin <= 100, else the org pair is used.
@@ -488,6 +491,8 @@ public class LearningEngine
 		public List<EvalAttempt> evaluations = new ArrayList<>(); // the learner's evaluation attempts, oldest first (loadLearner)
 		public Map<String, CertRow> certifications = new HashMap<>(); // by topic id (loadLearner)
 		public Map<String, TargetRow> targets = new HashMap<>(); // by topic id (loadLearner)
+		public Map<String, Double> recall = new HashMap<>(); // questionid -> predicted recall today (annotate); absent = 1.0
+		public Forgetting.Speeds speeds; // null until annotated
 		public int daysAway; // consecutive missed/paused/rest days before today (StreakCalc); set by the caller before dailyChallenge, 0 = none
 	}
 
@@ -759,6 +764,49 @@ public class LearningEngine
 			ws400 += q.weight * Math.round(400 * score(inLearner.latest.get(q.id)));
 		}
 		return w == 0 ? 0 : (int) Math.round(ws400 / (4.0 * w)); // 100 x (ws400 / 400) / w
+	}
+
+	/** percent() with every score multiplied by the predicted recall today (Learner.recall, absent = 1); equals percent() when recall is empty. */
+	public static int percentToday(Collection<Question> inScope, Learner inLearner)
+	{
+		long w = 0, ws400 = 0;
+		for (Question q : inScope)
+		{
+			Double r = inLearner.recall.get(q.id);
+			w += q.weight;
+			ws400 += q.weight * Math.round(400 * score(inLearner.latest.get(q.id)) * (r == null ? 1.0 : r));
+		}
+		return w == 0 ? 0 : (int) Math.round(ws400 / (4.0 * w));
+	}
+
+	/** Forgetting model (spec 2026-11-30): fills l.speeds and l.recall (R today per answered question of c, any mode). Never touches earned level. */
+	public static void annotate(Content c, Learner l, Date inNow)
+	{
+		Map<String, String> topicOf = new HashMap<>(), difficultyOf = new HashMap<>();
+		for (Question q : c.questions.values())
+		{
+			topicOf.put(q.id, q.topicid);
+			difficultyOf.put(q.id, q.difficulty);
+		}
+		l.speeds = Forgetting.speeds(l.attempts, topicOf, difficultyOf);
+		Map<String, List<Attempt>> byQuestion = new HashMap<>();
+		for (Attempt a : l.attempts) // oldest first
+		{
+			if (a.questionid != null && c.questions.containsKey(a.questionid))
+			{
+				byQuestion.computeIfAbsent(a.questionid, x -> new ArrayList<>()).add(a);
+			}
+		}
+		l.recall.clear();
+		for (Map.Entry<String, List<Attempt>> e : byQuestion.entrySet())
+		{
+			Question q = c.questions.get(e.getKey());
+			Forgetting.State st = Forgetting.replay(e.getValue(), q.difficulty);
+			if (st != null)
+			{
+				l.recall.put(q.id, Forgetting.recall(st, inNow, l.speeds.of(q.topicid)));
+			}
+		}
 	}
 
 	public static int levelIndex(String inLevel)
@@ -2640,7 +2688,13 @@ public class LearningEngine
 
 	// ---------------------------------------------------------------- selection
 
-	public static final String DC_VERSION = "dc-v0";
+	public static final String DC_VERSION = "dc-v1";
+	/** Session algorithmversion: Improve orders by predicted recall since the forgetting model (improve-v2); other modes <mode>-v1. */
+	public static String algorithmVersion(String inMode)
+	{
+		return "improve".equals(inMode) ? "improve-v2" : inMode + "-v1";
+	}
+
 	public static final long COOLDOWN_MS = 48L * 3600 * 1000;
 
 	/** 1 latest is HCI, 2 latest correct but notsure|noidea, 3 latest other incorrect, 4 everything else. */
@@ -2661,11 +2715,23 @@ public class LearningEngine
 		return a.correct ? 4 : 3;
 	}
 
-	/** Base risk (class 1 = 1.0, 2 and 3 = 0.5, 4 = 0) x recurrence 1 + 0.25 x min(incorrect learning attempts - 1, 2). */
 	public static double risk(Question q, Learner l)
 	{
+		return risk(q, l, Forgetting.DEFAULT_TARGET);
+	}
+
+	/**
+	 * Base risk (class 1 = 1.0, 2 and 3 = 0.5) x recurrence 1 + 0.25 x min(incorrect learning attempts - 1, 2).
+	 * Class 4 (forgetting model): 0.5 x clamp((target - R) / target, 0, 1), R = predicted recall today (absent = 1, so 0).
+	 */
+	public static double risk(Question q, Learner l, double inTarget)
+	{
 		int cls = priorityClass(l.latest.get(q.id));
-		double base = cls == 1 ? 1.0 : cls <= 3 ? 0.5 : 0;
+		if (cls == 4)
+		{
+			return 0.5 * clamp((inTarget - recallOf(q, l)) / inTarget, 0, 1);
+		}
+		double base = cls == 1 ? 1.0 : 0.5;
 		int wrong = l.incorrectLearning.getOrDefault(q.id, 0);
 		return base * (1 + 0.25 * Math.max(0, Math.min(wrong - 1, 2)));
 	}
@@ -2689,16 +2755,35 @@ public class LearningEngine
 		}
 	}
 
-	/**
-	 * Deterministic Improve order: class asc, risk desc, required topic first, harder first when the band is >= competent,
-	 * oldest last shown, topic order, sequence position, question id.
-	 */
+	static double recallOf(Question q, Learner l)
+	{
+		return l.recall.getOrDefault(q.id, 1.0);
+	}
+
+	/** Class 4a (faded): class 4 with predicted recall below the retention target. */
+	static boolean faded(Question q, Learner l, double inTarget)
+	{
+		return priorityClass(l.latest.get(q.id)) == 4 && recallOf(q, l) < inTarget;
+	}
+
 	public static Comparator<Question> improveOrder(Learner l, Function<Question, String> inBandOf, Map<String, Boolean> inRequired)
 	{
+		return improveOrder(l, inBandOf, inRequired, Forgetting.DEFAULT_TARGET);
+	}
+
+	/**
+	 * Deterministic Improve order (improve-v2 / dc-v1): class asc, class 4a (faded) before 4b, risk desc, required topic first,
+	 * harder first when the band is >= competent, predicted recall asc, oldest last shown (keeps dc-v0 when every R = 1),
+	 * topic order, sequence position, question id.
+	 */
+	public static Comparator<Question> improveOrder(Learner l, Function<Question, String> inBandOf, Map<String, Boolean> inRequired, double inTarget)
+	{
 		return Comparator.<Question> comparingInt(q -> priorityClass(l.latest.get(q.id)))
-			.thenComparing(q -> -risk(q, l))
+			.thenComparingInt(q -> faded(q, l, inTarget) ? 0 : 1)
+			.thenComparing(q -> -risk(q, l, inTarget))
 			.thenComparingInt(q -> inRequired != null && Boolean.TRUE.equals(inRequired.get(q.topicid)) ? 0 : 1)
 			.thenComparingInt(q -> levelIndex(inBandOf.apply(q)) >= 1 ? -q.weight : 0)
+			.thenComparingDouble(q -> recallOf(q, l))
 			.thenComparingLong(q -> l.lastShown.containsKey(q.id) ? l.lastShown.get(q.id).getTime() : 0L)
 			.thenComparingInt(q -> q.topicindex)
 			.thenComparingInt(q -> q.position)
@@ -2791,7 +2876,7 @@ public class LearningEngine
 		s.scopeid = inScopeid;
 		s.topic = inTopic.id;
 		s.source = inSource;
-		s.algorithmversion = s.mode + "-v1";
+		s.algorithmversion = algorithmVersion(s.mode);
 		for (Object o : items)
 		{
 			s.questions.add((String) ((Map) o).get("questionid"));
@@ -3164,7 +3249,7 @@ public class LearningEngine
 		}
 		String band = mastery(scope, l, inTopic.competentmin, inTopic.expertmin).band;
 		List<Question> sorted = new ArrayList<>(scope);
-		sorted.sort(improveOrder(l, q -> band, null)); // one topic: the required tiebreak is constant
+		sorted.sort(improveOrder(l, q -> band, null, forgetting().target)); // one topic: the required tiebreak is constant
 		JSONArray items = new JSONArray();
 		for (Question q : sorted.subList(0, Math.min(inSize, sorted.size())))
 		{
@@ -3221,6 +3306,16 @@ public class LearningEngine
 		return d == null ? null : d.get("value");
 	}
 
+	/** Forgetting-model org settings, read once per engine (one engine per request or learner load). */
+	public Forgetting.Settings forgetting()
+	{
+		if (fieldForgetting == null)
+		{
+			fieldForgetting = Forgetting.settings(this::setting);
+		}
+		return fieldForgetting;
+	}
+
 	/** Local challenge date of inNow in inZone; the set id is <user>_<yyyyMMdd of that date>. One rule for build, read and delete. */
 	public static java.time.LocalDate challengeDate(Date inNow, java.time.ZoneId inZone)
 	{
@@ -3260,7 +3355,7 @@ public class LearningEngine
 		return ids;
 	}
 
-	/** Today's stored set, or a new dc-v0 set saved for today. Items answered since the set was built are done. */
+	/** Today's stored set, or a new dc-v1 set saved for today. Items answered since the set was built are done. */
 	public JSONObject dailyChallenge(Content c, Learner l)
 	{
 		Searcher searcher = fieldArchive.getSearcher("dailychallengeset");
@@ -3299,7 +3394,8 @@ public class LearningEngine
 				boolean enrichment = "true".equals(setting("testu_dailychallenge_enrichment"));
 				Set<String> locked = new HashSet<>(locked(subtopicStates(c, l)));
 				locked.addAll(lockedTopicSections(c));
-				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked, l.daysAway, sizeSetting(setting("testu_catchup_mindays"), 5, 1, 60));
+				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked, l.daysAway, sizeSetting(setting("testu_catchup_mindays"), 5, 1, 60),
+					forgetting().target);
 				JSONObject inputs = (JSONObject) built.get("inputs");
 				inputs.put("lockedsubtopics", locked.size());
 				JSONObject progression = new JSONObject(); // policy context of the lock decisions, kept for later explanation
@@ -3470,7 +3566,7 @@ public class LearningEngine
 	}
 
 	/**
-	 * Daily Challenge selection dc-v0 (pure: no storage reads). Returns {"items": [...with bucket + reason], "inputs": {U, R, n, s, ...}}.
+	 * Daily Challenge selection dc-v1 = dc-v0 + predicted-recall order (pure: no storage reads). Returns {"items": [...with bucket + reason], "inputs": {U, R, n, s, ...}}.
 	 * inRequired: topic id -> required (callers apply the no-requirements fallback). inLocked: section ids whose unanswered questions
 	 * must not be introduced (locked subtopics); null = none.
 	 */
@@ -3485,6 +3581,13 @@ public class LearningEngine
 	 */
 	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked,
 		int inDaysAway, int inCatchupMin)
+	{
+		return buildDailyChallenge(c, l, inNow, inRequired, inEnrichment, inMin, inMax, inLocked, inDaysAway, inCatchupMin, Forgetting.DEFAULT_TARGET);
+	}
+
+	/** inTarget: retention target (testu_retention_target); class-4 risk, the 4a/4b split and flags.retention use it. Catch-up order: required topic first, then the dc-v1 order. */
+	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked,
+		int inDaysAway, int inCatchupMin, double inTarget)
 	{
 		Set<String> lockedSections = inLocked == null ? Collections.emptySet() : inLocked;
 		List<Topic> eligible = new ArrayList<>();
@@ -3524,7 +3627,7 @@ public class LearningEngine
 		double sumRisk = 0;
 		for (Question q : reinfPool)
 		{
-			sumRisk += risk(q, l);
+			sumRisk += risk(q, l, inTarget);
 		}
 		double u = total == 0 ? 0 : 0.5 * clamp(newPool.size() / (double) total + 0.1 * barely, 0, 1);
 		double r = reinfPool.isEmpty() ? 0 : 0.5 * clamp(sumRisk / reinfPool.size(), 0, 1);
@@ -3574,7 +3677,12 @@ public class LearningEngine
 
 		Selection sel = new Selection(eligible, l, inNow, inRequired, inEnrichment, topicsWithQuestions > 1 ? n / 2 : Integer.MAX_VALUE, lockedSections);
 		List<Question> reinfOrder = new ArrayList<>(reinfPool);
-		reinfOrder.sort(improveOrder(l, q -> bandByTopic.get(q.topicid), inRequired));
+		Comparator<Question> order = improveOrder(l, q -> bandByTopic.get(q.topicid), inRequired, inTarget);
+		if (catchup)
+		{
+			order = Comparator.<Question> comparingInt(q -> Boolean.TRUE.equals(inRequired.get(q.topicid)) ? 0 : 1).thenComparing(order);
+		}
+		reinfOrder.sort(order);
 		Set<String> relaxations = new java.util.LinkedHashSet<>();
 		// Fill order: (1) new target, then reinforcement for the rest (a new-bucket shortfall widens reinforcement), cooldown + cap;
 		// (2) reinforcement, cooldown relaxed; (3) reinforcement, topic cap relaxed; (4) only then new fills what is left
@@ -3627,6 +3735,7 @@ public class LearningEngine
 		inputs.put("remediation", remediation);
 		inputs.put("unresolvedhci", l.unresolvedHci.size());
 		inputs.put("enrichment", inEnrichment);
+		inputs.put("target", inTarget);
 		JSONArray relaxed = new JSONArray();
 		relaxed.addAll(relaxations);
 		inputs.put("relaxations", relaxed);
@@ -3641,6 +3750,13 @@ public class LearningEngine
 		for (String f : new String[] {"pace", "deadlines", "criticalSkills", "retention", "evaluationFailure", "availableTime"})
 		{
 			flags.put(f, false);
+		}
+		for (Question q : sel.reinfs)
+		{
+			if (faded(q, l, inTarget))
+			{
+				flags.put("retention", true);
+			}
 		}
 		inputs.put("flags", flags);
 		JSONObject out = new JSONObject();
@@ -3876,6 +3992,10 @@ public class LearningEngine
 		o.put("requiredlevel", required);
 		o.put("meetsrequirement", required == null ? null : levelIndex(m.band) >= levelIndex(required) && (!"expert".equals(required) || m.evidence));
 		o.put("expertevidence", evidence(m));
+		Forgetting.Settings fs = forgetting();
+		putToday(o, t.questions, m, l, t.competentmin, t.expertmin, required, fs.margin);
+		o.put("forgettingk", forgettingK(l, t));
+		o.put("critical", t.critical);
 		o.put("position", t.position);
 		o.put("profile", t.profile);
 		o.put("profilename", t.profilename);
@@ -3927,6 +4047,7 @@ public class LearningEngine
 			so.put("masterypercent", sm.percent);
 			so.put("band", sm.band);
 			so.put("expertevidence", evidence(sm));
+			putToday(so, s.questions, sm, l, t.competentmin, t.expertmin, required, fs.margin);
 			JSONObject st = inStates == null ? null : inStates.get(s.id);
 			if (st != null)
 			{
@@ -3936,6 +4057,36 @@ public class LearningEngine
 		}
 		o.put("sections", sections);
 		return o;
+	}
+
+	/** percenttoday, bandtoday (same thresholds as the earned band; null with it) and freshness. */
+	private static void putToday(JSONObject o, Collection<Question> inScope, Mastery m, Learner l, int inCompetentmin, int inExpertmin, String inRequired, int inMargin)
+	{
+		int pt = percentToday(inScope, l);
+		o.put("percenttoday", pt);
+		o.put("bandtoday", m.band == null ? null : pt >= inExpertmin ? "expert" : pt >= inCompetentmin ? "competent" : "beginner");
+		o.put("freshness", Forgetting.freshness(pt, m.band, inRequired, inCompetentmin, inExpertmin, inMargin));
+	}
+
+	private static Double forgettingK(Learner l, Topic t)
+	{
+		return l.speeds == null ? null : Double.valueOf(Math.round(100 * l.speeds.of(t.id)) / 100.0);
+	}
+
+	/** Stores putToday's values plus forgettingk on a tutormastery / tutormasteryday row. */
+	private static void setToday(Data inRow, Collection<Question> inScope, Mastery m, Learner l, Topic t, String inRequired, int inMargin)
+	{
+		JSONObject o = new JSONObject();
+		putToday(o, inScope, m, l, t.competentmin, t.expertmin, inRequired, inMargin);
+		inRow.setValue("percenttoday", o.get("percenttoday"));
+		inRow.setValue("bandtoday", o.get("bandtoday"));
+		inRow.setValue("freshness", o.get("freshness"));
+		inRow.setValue("forgettingk", forgettingK(l, t));
+	}
+
+	private Collection<String> jobrolesOfUser(String inUserid)
+	{
+		return jobrolesOf((Data) fieldArchive.getSearcher("user").searchById(inUserid));
 	}
 
 	private static JSONObject evidence(Mastery m)
@@ -4043,16 +4194,20 @@ public class LearningEngine
 		}
 		Searcher searcher = fieldArchive.getSearcher("tutormastery");
 		Date now = new Date();
+		int margin = forgetting().margin;
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())
 		{
 			Learner l = learner(e.getKey(), e.getValue());
+			l.jobroles = jobrolesOfUser(l.userid);
+			annotate(c, l, now);
 			for (Topic t : c.topics.values())
 			{
+				String required = requiredLevel(t.id, l.jobroles); // sections store their topic's required level
 				for (Section s : t.sections)
 				{
-					Data row = masteryRow(searcher, l.userid + "_" + s.id, s.questions, l, t, now);
+					Data row = masteryRow(searcher, l.userid + "_" + s.id, s.questions, l, t, now, required, margin);
 					if (row != null)
 					{
 						row.setValue("componentsection", s.id);
@@ -4061,7 +4216,7 @@ public class LearningEngine
 						keep.add(row.getId());
 					}
 				}
-				Data row = masteryRow(searcher, l.userid + "_topic_" + t.id, t.questions, l, t, now);
+				Data row = masteryRow(searcher, l.userid + "_topic_" + t.id, t.questions, l, t, now, required, margin);
 				if (row != null)
 				{
 					tosave.add(row);
@@ -4103,6 +4258,7 @@ public class LearningEngine
 	{
 		Searcher searcher = fieldArchive.getSearcher("tutormasteryday");
 		SimpleDateFormat dayKey = new SimpleDateFormat("yyyyMMdd");
+		// No level today / freshness / k here: tutormastery holds the current state; a daily snapshot is a follow-up before any trend reads these fields.
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())
@@ -4188,7 +4344,7 @@ public class LearningEngine
 		return tosave.size();
 	}
 
-	private Data masteryRow(Searcher inSearcher, String inId, List<Question> inScope, Learner l, Topic t, Date inNow)
+	private Data masteryRow(Searcher inSearcher, String inId, List<Question> inScope, Learner l, Topic t, Date inNow, String inRequired, int inMargin)
 	{
 		Set<String> ids = ids(inScope);
 		int attempts = 0, correct = 0, cc = 0, cw = 0, uc = 0, uw = 0, answered = 0, mastered = 0;
@@ -4255,6 +4411,7 @@ public class LearningEngine
 		row.setValue("masterypercent", m.percent);
 		row.setValue("band", m.band);
 		row.setValue("level", m.band);
+		setToday(row, inScope, m, l, t, inRequired, inMargin);
 		row.setValue("lastactivity", last);
 		row.setValue("computedat", inNow);
 		return row;

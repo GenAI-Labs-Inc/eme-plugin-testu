@@ -180,7 +180,7 @@ public final class StreakCalc
 	}
 
 	/** True when d would be an org rest day for this learner (no active shift; legacy: the weekend). */
-	private static boolean orgRestDay(In in, LocalDate d)
+	static boolean orgRestDay(In in, LocalDate d)
 	{
 		if (legacy(in, d))
 		{

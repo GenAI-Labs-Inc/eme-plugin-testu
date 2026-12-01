@@ -17,7 +17,7 @@ import tech.genailabs.tutor.LearningEngine.Section;
 import tech.genailabs.tutor.LearningEngine.Topic;
 
 /**
- * Pure checks of the Daily Challenge dc-v0 selection and Improve order (no server). Run by tools/check_learning.sh:
+ * Pure checks of the Daily Challenge dc-v1 selection and Improve order (no server). Run by tools/check_learning.sh:
  * java -cp "build:plugins/system/lib/*:..." plugins/testu/tools/LearningEngineCheck.java
  */
 public class LearningEngineCheck
@@ -165,6 +165,8 @@ public class LearningEngineCheck
 		certificationChecks();
 		targetChecks();
 		catchupChecks();
+		percentTodayChecks();
+		forgettingOrderChecks();
 
 		System.out.println(failures == 0 ? "ok: LearningEngineCheck all passed" : "FAIL: " + failures + " LearningEngineCheck assertion(s)");
 		System.exit(failures == 0 ? 0 : 1);
@@ -1390,6 +1392,26 @@ public class LearningEngineCheck
 
 	// ---- fixtures: 2 topics x 10 questions (one section each), both required, min 5 / max 20
 
+	static void percentTodayChecks()
+	{
+		Content c = content(1, 4);
+		Topic t = c.topics.get("t1");
+		List<Attempt> at = new ArrayList<>();
+		for (int i = 1; i <= 4; i++)
+		{
+			at.add(attempt("t1q" + i, "learn", true, "confident", 0, 14 * 24));
+		}
+		Learner l = learner(at);
+		ok("percentTodayNoRecall: empty recall -> percentToday == percent", l.recall.isEmpty() && LearningEngine.percentToday(t.questions, l) == LearningEngine.percent(t.questions, l), LearningEngine.percentToday(t.questions, l));
+		int before = LearningEngine.percent(t.questions, l);
+		LearningEngine.annotate(c, l, NOW);
+		ok("percentTodayDecays: 14 days later < percent, percent unchanged", LearningEngine.percentToday(t.questions, l) < before && LearningEngine.percent(t.questions, l) == before && l.speeds != null && l.recall.size() == 4,
+			LearningEngine.percentToday(t.questions, l) + " vs " + before);
+		Learner fresh = learner(new ArrayList<>());
+		LearningEngine.annotate(c, fresh, NOW);
+		ok("annotate: unanswered questions stay absent (R = 1)", fresh.recall.isEmpty() && LearningEngine.percentToday(t.questions, fresh) == 0, "");
+	}
+
 	static Content content()
 	{
 		return content(2, 10);
@@ -1640,4 +1662,169 @@ public class LearningEngineCheck
 		LearningEngine.mergeWithindays(none, c);
 		ok("withindays stays null without a value", none.withindays == null, none.withindays);
 	}
+
+	// ---- forgetting model (spec 2026-11-30 section 4): dc-v1 / improve-v2 / catch-up order
+
+	/** Fixture learners of the dc checks above, rebuilt by name; recall left empty (every R = 1). */
+	static Map<String, JSONObject> dcFixtures()
+	{
+		Content c = content();
+		Map<String, Boolean> req = new HashMap<>();
+		req.put("t1", true);
+		req.put("t2", true);
+		Map<String, JSONObject> out = new java.util.LinkedHashMap<>();
+		out.put("cold", build(c, learner()));
+		List<Attempt> at = new ArrayList<>();
+		for (Question q : c.questions.values())
+		{
+			at.add(attempt(q.id, "learn", true, "confident", 0, 120 + q.position));
+		}
+		out.put("allreinf", build(c, learner(at)));
+		at = new ArrayList<>();
+		for (int i = 1; i <= 5; i++)
+		{
+			at.add(attempt("t1q" + i, "learn", true, "confident", 0, 120 + i));
+		}
+		out.put("mixed", build(c, learner(at)));
+		at = new ArrayList<>();
+		for (int i = 1; i <= 17; i++)
+		{
+			at.add(attempt("t1q" + (i <= 3 ? i : 4 + i % 7), "learn", i > 3, "confident", 0, 200 - i));
+		}
+		out.put("remediation", build(c, learner(at)));
+		at = new ArrayList<>();
+		for (int t = 1; t <= 2; t++)
+		{
+			for (int i = 1; i <= 8; i++)
+			{
+				at.add(attempt("t" + t + "q" + i, "learn", false, "notsure", 0, 24 * 5 + 10 - i));
+			}
+		}
+		at.add(attempt("t1q1", "improve", false, "notsure", 0, 1));
+		out.put("cooldown", build(c, learner(at)));
+		at = new ArrayList<>();
+		for (int i = 1; i <= 10; i++)
+		{
+			at.add(attempt("t1q" + i, "learn", true, i <= 3 ? "notsure" : "confident", 0, 200 - i));
+		}
+		out.put("f3", build(c, learner(at)));
+		at = new ArrayList<>();
+		for (int t = 1; t <= 2; t++)
+		{
+			for (int i = 1; i <= 9; i++)
+			{
+				at.add(attempt("t" + t + "q" + i, "learn", i % 3 != 0, i % 3 == 0 ? "sure" : "notsure", 0, 300 + i));
+			}
+		}
+		out.put("catchup7", LearningEngine.buildDailyChallenge(c, learner(at), NOW, req, false, 1, 15, null, 7, 5));
+		out.put("catchup60", LearningEngine.buildDailyChallenge(c, learner(at), NOW, req, false, 1, 15, null, 60, 5));
+		return out;
+	}
+
+	static String seq(JSONObject dc)
+	{
+		List<String> out = new ArrayList<>();
+		for (Object o : items(dc))
+		{
+			out.add(String.valueOf(((JSONObject) o).get("questionid")));
+		}
+		return String.join(",", out);
+	}
+
+	static void forgettingOrderChecks()
+	{
+		// dcV1EqualsV0WithoutRecall: item lists captured from dc-v0 (before this change) for the fixtures above
+		Map<String, String> v0 = new java.util.LinkedHashMap<>();
+		v0.put("cold", "t1q1,t2q1,t1q2,t2q2,t1q3,t2q3,t1q4,t2q4,t1q5,t2q5,t1q6,t2q6,t1q7");
+		v0.put("allreinf", "t1q10,t2q10,t1q9,t2q9,t1q8");
+		v0.put("mixed", "t2q1,t1q6,t1q5,t2q2,t2q3,t1q4,t2q4,t2q5,t1q3,t1q7,t1q8");
+		v0.put("remediation", "t1q1,t1q2,t1q3,t2q1,t1q8,t1q9,t1q10,t1q4,t2q2,t1q5,t1q6,t1q7");
+		v0.put("cooldown", "t2q1,t1q2,t1q9,t2q2,t1q3,t2q9,t2q3,t1q10,t1q4,t2q4");
+		v0.put("f3", "t1q1,t2q1,t1q2,t2q2,t1q3,t2q3,t1q4,t2q4,t1q5,t2q5,t1q6");
+		v0.put("catchup7", "t1q8,t2q8,t1q7,t2q7,t1q5");
+		v0.put("catchup60", "t1q8,t2q8,t1q7,t2q7,t1q5,t2q5,t1q4,t2q4,t1q2,t2q2,t1q1,t2q1,t1q9,t2q9,t1q6");
+		for (Map.Entry<String, JSONObject> e : dcFixtures().entrySet())
+		{
+			ok("dcV1EqualsV0WithoutRecall: " + e.getKey(), seq(e.getValue()).equals(v0.get(e.getKey())), seq(e.getValue()));
+		}
+
+		// class4RiskFeedsR: every reinforcement question class 4 (confident right)
+		Content c = content();
+		List<Attempt> at = new ArrayList<>();
+		for (Question q : c.questions.values())
+		{
+			at.add(attempt(q.id, "learn", true, "confident", 0, 120 + q.position));
+		}
+		Learner l = learner(at);
+		for (Question q : c.questions.values())
+		{
+			l.recall.put(q.id, 0.6);
+		}
+		double expect = 0.5 * (0.5 * (0.85 - 0.6) / 0.85); // clamp is a no-op here
+		double r = ((Number) inputs(build(c, l)).get("R")).doubleValue();
+		ok("class4RiskFeedsR: R 0.6 -> inputs.R = 0.5 x mean risk > 0", Math.abs(r - expect) < 1e-9 && r > 0, r + " vs " + expect);
+		for (Question q : c.questions.values())
+		{
+			l.recall.put(q.id, 1.0);
+		}
+		ok("class4RiskFeedsR: R 1 -> inputs.R = 0", ((Number) inputs(build(c, l)).get("R")).doubleValue() == 0, inputs(build(c, l)));
+
+		// fadedFirst: class 4 R 0.95 vs R 0.7 (the 0.7 one shown more recently), a class-3 question first
+		at = new ArrayList<>();
+		at.add(attempt("t1q1", "learn", true, "confident", 0, 300));
+		at.add(attempt("t1q2", "learn", true, "confident", 0, 100));
+		at.add(attempt("t1q3", "learn", false, "notsure", 0, 50));
+		l = learner(at);
+		l.recall.put("t1q1", 0.95);
+		l.recall.put("t1q2", 0.7);
+		List<Question> qs = new ArrayList<>(List.of(c.questions.get("t1q1"), c.questions.get("t1q2"), c.questions.get("t1q3")));
+		qs.sort(LearningEngine.improveOrder(l, q -> null, null, 0.85));
+		ok("fadedFirst: class 3, then R 0.7, then R 0.95", ids(qs).equals("t1q3,t1q2,t1q1"), ids(qs));
+
+		// recallInsideClass: two class-1 questions, equal risk -> lower R first (overrides oldest last shown)
+		at = new ArrayList<>();
+		at.add(attempt("t1q1", "learn", false, "confident", 0, 300));
+		at.add(attempt("t1q2", "learn", false, "confident", 0, 100));
+		l = learner(at);
+		l.recall.put("t1q1", 0.9);
+		l.recall.put("t1q2", 0.5);
+		qs = new ArrayList<>(List.of(c.questions.get("t1q1"), c.questions.get("t1q2")));
+		qs.sort(LearningEngine.improveOrder(l, q -> null, null, 0.85));
+		ok("recallInsideClass: equal class-1 risk -> lower R first", ids(qs).equals("t1q2,t1q1"), ids(qs));
+
+		// retentionFlag: a 4a item selected -> flags.retention
+		at = new ArrayList<>();
+		for (Question q : c.questions.values())
+		{
+			at.add(attempt(q.id, "learn", true, "confident", 0, 120 + q.position));
+		}
+		l = learner(at);
+		ok("retentionFlag: no recall -> false", Boolean.FALSE.equals(((JSONObject) inputs(build(c, l)).get("flags")).get("retention")), inputs(build(c, l)));
+		l.recall.put("t2q3", 0.5);
+		JSONObject dc = build(c, l);
+		ok("retentionFlag: faded item selected first -> true", Boolean.TRUE.equals(((JSONObject) inputs(dc).get("flags")).get("retention")) && seq(dc).startsWith("t2q3"), dc);
+
+		// catchupRequiredFirst: t1 required, t2 enrichment, same class and R -> required first
+		at = new ArrayList<>();
+		at.add(attempt("t1q1", "learn", true, "confident", 0, 100));
+		at.add(attempt("t2q1", "learn", true, "confident", 0, 300));
+		l = learner(at);
+		l.recall.put("t1q1", 0.6);
+		l.recall.put("t2q1", 0.6);
+		Map<String, Boolean> req = new HashMap<>();
+		req.put("t1", true);
+		req.put("t2", false);
+		dc = LearningEngine.buildDailyChallenge(c, l, NOW, req, true, 1, 15, null, 7, 5, 0.85);
+		ok("catchupRequiredFirst: required topic's item first", inputs(dc).containsKey("catchup") && seq(dc).startsWith("t1q1"), dc);
+		at.set(1, attempt("t2q1", "learn", false, "notsure", 0, 300)); // enrichment item now class 3: required first still wins in catch-up
+		l = learner(at);
+		dc = LearningEngine.buildDailyChallenge(c, l, NOW, req, true, 1, 15, null, 7, 5, 0.85);
+		ok("catchupRequiredFirst: required class 4 before enrichment class 3", seq(dc).equals("t1q1,t2q1"), dc);
+		ok("dc inputs record the retention target", Double.valueOf(0.85).equals(inputs(dc).get("target")), inputs(dc).get("target"));
+
+		// improveVersion
+		ok("improveVersion: improve -> improve-v2, learn -> learn-v1, dc -> dc-v1", "improve-v2".equals(LearningEngine.algorithmVersion("improve"))
+			&& "learn-v1".equals(LearningEngine.algorithmVersion("learn")) && "dc-v1".equals(LearningEngine.DC_VERSION), LearningEngine.algorithmVersion("improve"));
+	}
+
 }
