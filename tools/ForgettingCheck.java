@@ -1,0 +1,137 @@
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import tech.genailabs.tutor.Forgetting;
+import tech.genailabs.tutor.LearningEngine.Attempt;
+
+/**
+ * Pure checks of the FSRS-6 memory replay and recall (no server). Run: sh tools/wcheck.sh ForgettingCheck
+ */
+public class ForgettingCheck
+{
+	static final long DAY = 86400000L;
+	static final Date T0 = new Date(1_700_000_000_000L);
+	static int failures = 0;
+
+	public static void main(String[] args)
+	{
+		// grades
+		ok("grade wrong -> Again", Forgetting.grade(att(false, "confident", 0, 0)) == Forgetting.AGAIN, "");
+		ok("grade correct hint 2 -> Again", Forgetting.grade(att(true, "confident", 2, 0)) == Forgetting.AGAIN, "");
+		ok("grade correct notsure -> Hard", Forgetting.grade(att(true, "notsure", 0, 0)) == Forgetting.HARD, "");
+		ok("grade correct noidea -> Hard", Forgetting.grade(att(true, "noidea", 0, 0)) == Forgetting.HARD, "");
+		ok("grade correct confident hint 1 -> Hard", Forgetting.grade(att(true, "confident", 1, 0)) == Forgetting.HARD, "");
+		ok("grade correct mostlysure hint 0 -> Good", Forgetting.grade(att(true, "mostlysure", 0, 0)) == Forgetting.GOOD, "");
+		ok("grade correct confident hint 0 -> Good", Forgetting.grade(att(true, "confident", 0, 0)) == Forgetting.GOOD, "");
+		ok("grade correct legacy null confidence -> Good", Forgetting.grade(att(true, null, 0, 0)) == Forgetting.GOOD, "");
+
+		// curveReference
+		double r1 = Forgetting.recallAfter(2.3065, 1, 1);
+		double r14 = Forgetting.recallAfter(2.3065, 14, 1);
+		ok("curve S=2.3065 t=1 ~ 0.947", Math.abs(r1 - 0.947) < 0.005, "" + r1);
+		ok("curve S=2.3065 t=14 ~ 0.742", Math.abs(r14 - 0.742) < 0.005, "" + r14);
+		boolean ninety = true;
+		for (double s : new double[] { 1, 10, 100 })
+		{
+			ninety &= Math.abs(Forgetting.recallAfter(s, s, 1) - 0.9) < 1e-9;
+		}
+		ok("curve R(S,S) = 0.9", ninety, "");
+
+		// firstGoodS
+		Forgetting.State one = Forgetting.replay(list(good(0)), "competent");
+		ok("first Good: S = W[2]", one != null && one.s == Forgetting.W[2] && one.reviews == 1 && one.lapses == 0, one == null ? "null" : "" + one.s);
+
+		// difficultyOffset
+		double dc = Forgetting.replay(list(good(0)), "competent").d;
+		double de = Forgetting.replay(list(good(0)), "expert").d;
+		double db = Forgetting.replay(list(good(0)), "beginner").d;
+		ok("difficulty offset +1 expert / -1 beginner", Math.abs(de - (dc + 1)) < 1e-12 && Math.abs(db - (dc - 1)) < 1e-12 && db >= 1 && de <= 10, db + " " + dc + " " + de);
+
+		// spacedGrowth
+		double s1 = one.s;
+		double s3 = Forgetting.replay(list(good(0), good(3)), "competent").s;
+		double s10 = Forgetting.replay(list(good(0), good(10)), "competent").s;
+		ok("spaced growth day 3 > single", s3 > s1, s3 + " vs " + s1);
+		ok("spaced growth day 10 > day 3", s10 > s3, s10 + " vs " + s3);
+
+		// lapseKeepsLow
+		Forgetting.State lap = Forgetting.replay(list(good(0), wrong(3), good(4)), "competent");
+		ok("lapse keeps S low", lap.s < Forgetting.W[2] * 2 && lap.lapses == 1 && lap.reviews == 3, "" + lap.s);
+
+		// sameDay: py-fsrs clamps the Good/Hard same-day increase at >= 1 (S never shrinks); spec check adapted, see report
+		List<Attempt> two = list(good(0), good(0));
+		two.get(1).at = new Date(T0.getTime() + 10 * 60000L);
+		double ss = Forgetting.replay(two, "competent").s;
+		ok("same day Good: S not below single, below spaced", ss >= s1 && ss < s3, ss + " vs " + s1 + " / " + s3);
+		List<Attempt> sdAgain = list(good(0), wrong(0));
+		sdAgain.get(1).at = new Date(T0.getTime() + 10 * 60000L);
+		double sa = Forgetting.replay(sdAgain, "competent").s;
+		ok("same day Again: S shrinks (same-day formula, not lapse)", sa < s1 && sa > 0, "" + sa);
+
+		// noDateSkipped
+		Attempt nd = good(0);
+		nd.at = null;
+		ok("no-date attempts skipped", Forgetting.replay(list(nd), "competent") == null && Forgetting.recall(null, T0, 1) == 1.0, "");
+
+		// futureClamped
+		Forgetting.State fut = Forgetting.replay(list(good(0)), "competent");
+		Date before = new Date(T0.getTime() - 2 * 3600000L);
+		ok("future clamped recall 1.0", Forgetting.recall(fut, before, 1) == 1.0, "" + Forgetting.recall(fut, before, 1));
+
+		// kFaster
+		Date now = new Date(T0.getTime() + 5 * DAY);
+		double r05 = Forgetting.recall(fut, now, 0.5), rk1 = Forgetting.recall(fut, now, 1), rk2 = Forgetting.recall(fut, now, 2);
+		ok("k faster forgets sooner", rk2 < rk1 && rk1 < r05, rk2 + " " + rk1 + " " + r05);
+
+		// determinism and ordering independence of unsorted nulls
+		ok("deterministic", Forgetting.replay(list(good(0), good(3)), "competent").s == s3, "");
+
+		if (failures > 0)
+		{
+			System.out.println("ForgettingCheck: " + failures + " FAILED");
+			System.exit(1);
+		}
+		System.out.println("ForgettingCheck: all ok");
+	}
+
+	static Attempt att(boolean correct, String confidence, int hint, double days)
+	{
+		Attempt a = new Attempt();
+		a.questionid = "q1";
+		a.mode = "learn";
+		a.correct = correct;
+		a.confidence = confidence;
+		a.hintlevel = hint;
+		a.at = new Date(T0.getTime() + (long) (days * DAY));
+		return a;
+	}
+
+	static Attempt good(double days)
+	{
+		return att(true, "confident", 0, days);
+	}
+
+	static Attempt wrong(double days)
+	{
+		return att(false, "confident", 0, days);
+	}
+
+	static List<Attempt> list(Attempt... in)
+	{
+		List<Attempt> out = new ArrayList<>();
+		for (Attempt a : in)
+		{
+			out.add(a);
+		}
+		return out;
+	}
+
+	static void ok(String name, boolean pass, Object detail)
+	{
+		if (!pass)
+		{
+			failures++;
+		}
+		System.out.println((pass ? "ok   " : "FAIL ") + name + (pass ? "" : "  -> " + detail));
+	}
+}
