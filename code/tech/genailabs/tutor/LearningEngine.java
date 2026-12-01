@@ -51,6 +51,7 @@ public class LearningEngine
 	public static final long UNTIMED_WINDOW_MS = 24L * 3600 * 1000;
 
 	protected final MediaArchive fieldArchive;
+	private Forgetting.Settings fieldForgetting;
 
 	public LearningEngine(MediaArchive inArchive)
 	{
@@ -2716,7 +2717,7 @@ public class LearningEngine
 
 	public static double risk(Question q, Learner l)
 	{
-		return risk(q, l, 0.85);
+		return risk(q, l, Forgetting.DEFAULT_TARGET);
 	}
 
 	/**
@@ -2767,7 +2768,7 @@ public class LearningEngine
 
 	public static Comparator<Question> improveOrder(Learner l, Function<Question, String> inBandOf, Map<String, Boolean> inRequired)
 	{
-		return improveOrder(l, inBandOf, inRequired, 0.85);
+		return improveOrder(l, inBandOf, inRequired, Forgetting.DEFAULT_TARGET);
 	}
 
 	/**
@@ -3248,7 +3249,7 @@ public class LearningEngine
 		}
 		String band = mastery(scope, l, inTopic.competentmin, inTopic.expertmin).band;
 		List<Question> sorted = new ArrayList<>(scope);
-		sorted.sort(improveOrder(l, q -> band, null, Forgetting.settings(this::setting).target)); // one topic: the required tiebreak is constant
+		sorted.sort(improveOrder(l, q -> band, null, forgetting().target)); // one topic: the required tiebreak is constant
 		JSONArray items = new JSONArray();
 		for (Question q : sorted.subList(0, Math.min(inSize, sorted.size())))
 		{
@@ -3303,6 +3304,16 @@ public class LearningEngine
 	{
 		Data d = fieldArchive.getCatalogSetting(inId);
 		return d == null ? null : d.get("value");
+	}
+
+	/** Forgetting-model org settings, read once per engine (one engine per request or learner load). */
+	public Forgetting.Settings forgetting()
+	{
+		if (fieldForgetting == null)
+		{
+			fieldForgetting = Forgetting.settings(this::setting);
+		}
+		return fieldForgetting;
 	}
 
 	/** Local challenge date of inNow in inZone; the set id is <user>_<yyyyMMdd of that date>. One rule for build, read and delete. */
@@ -3384,7 +3395,7 @@ public class LearningEngine
 				Set<String> locked = new HashSet<>(locked(subtopicStates(c, l)));
 				locked.addAll(lockedTopicSections(c));
 				JSONObject built = buildDailyChallenge(c, l, now, required, enrichment, (Integer) sizes[0], (Integer) sizes[1], locked, l.daysAway, sizeSetting(setting("testu_catchup_mindays"), 5, 1, 60),
-					Forgetting.settings(this::setting).target);
+					forgetting().target);
 				JSONObject inputs = (JSONObject) built.get("inputs");
 				inputs.put("lockedsubtopics", locked.size());
 				JSONObject progression = new JSONObject(); // policy context of the lock decisions, kept for later explanation
@@ -3571,7 +3582,7 @@ public class LearningEngine
 	public static JSONObject buildDailyChallenge(Content c, Learner l, Date inNow, Map<String, Boolean> inRequired, boolean inEnrichment, int inMin, int inMax, Set<String> inLocked,
 		int inDaysAway, int inCatchupMin)
 	{
-		return buildDailyChallenge(c, l, inNow, inRequired, inEnrichment, inMin, inMax, inLocked, inDaysAway, inCatchupMin, 0.85);
+		return buildDailyChallenge(c, l, inNow, inRequired, inEnrichment, inMin, inMax, inLocked, inDaysAway, inCatchupMin, Forgetting.DEFAULT_TARGET);
 	}
 
 	/** inTarget: retention target (testu_retention_target); class-4 risk, the 4a/4b split and flags.retention use it. Catch-up order: required topic first, then the dc-v1 order. */
@@ -3980,7 +3991,7 @@ public class LearningEngine
 		o.put("requiredlevel", required);
 		o.put("meetsrequirement", required == null ? null : levelIndex(m.band) >= levelIndex(required) && (!"expert".equals(required) || m.evidence));
 		o.put("expertevidence", evidence(m));
-		Forgetting.Settings fs = Forgetting.settings(this::setting);
+		Forgetting.Settings fs = forgetting();
 		putToday(o, t.questions, m, l, t.competentmin, t.expertmin, required, fs.margin);
 		o.put("forgettingk", forgettingK(l, t));
 		o.put("critical", t.critical);
@@ -4182,7 +4193,7 @@ public class LearningEngine
 		}
 		Searcher searcher = fieldArchive.getSearcher("tutormastery");
 		Date now = new Date();
-		int margin = Forgetting.settings(this::setting).margin;
+		int margin = forgetting().margin;
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())
@@ -4249,7 +4260,7 @@ public class LearningEngine
 		ZoneId zone = (ZoneId) orgZone()[0];
 		java.time.LocalDate today = java.time.LocalDate.now(zone);
 		Date nowDate = new Date();
-		int margin = Forgetting.settings(this::setting).margin;
+		int margin = forgetting().margin;
 		List<Data> tosave = new ArrayList<>();
 		Set<String> keep = new HashSet<>();
 		for (Map.Entry<String, List<Attempt>> e : byUser.entrySet())

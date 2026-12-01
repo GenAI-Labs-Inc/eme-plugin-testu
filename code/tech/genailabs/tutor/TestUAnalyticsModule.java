@@ -1811,7 +1811,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 		{
 			states.put(t.id, engine.topicState(t, learner));
 		}
-		java.time.LocalDate returnday = learningModule.putUpkeep(engine, archive, pcontent, learner, states, Forgetting.settings(engine::setting), now);
+		java.time.LocalDate returnday = learningModule.putUpkeep(engine, archive, pcontent, learner, states, engine.forgetting(), now);
 		JSONArray required = new JSONArray();
 		JSONObject lowest = null;
 		int gaps = 0;
@@ -1896,7 +1896,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 		}
 		MediaArchive archive = getMediaArchive(inReq);
 		TestULearningModule learningModule = (TestULearningModule) getModuleManager().getBean("TestULearningModule");
-		Forgetting.Settings fs = Forgetting.settings(new LearningEngine(archive)::setting); // once per request
+		Forgetting.Settings fs = null; // the first learner's engine reads it, once per request
 		Date now = new Date();
 		List<JSONObject> rows = new ArrayList<>();
 		// ponytail: one loadFor + one StreakCalc + one dailychallengeset query per learner, fine at pilot scale (~hundreds);
@@ -1907,6 +1907,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 			LearningEngine engine = (LearningEngine) loaded[0];
 			LearningEngine.Content c = (LearningEngine.Content) loaded[1];
 			LearningEngine.Learner learner = (LearningEngine.Learner) loaded[2];
+			fs = fs == null ? engine.forgetting() : fs;
 			Map<String, JSONObject> states = new HashMap<>();
 			for (LearningEngine.Topic t : c.topics.values())
 			{

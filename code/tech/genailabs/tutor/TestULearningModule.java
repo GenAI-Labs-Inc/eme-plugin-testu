@@ -86,7 +86,7 @@ public class TestULearningModule extends TestUBaseModule
 		String display = engine.setting("testu_masterydisplay");
 		resp.put("masterydisplay", "label".equals(display == null ? null : display.trim()) ? "label" : "percent");
 		resp.put("secondsperquestion", engine.secondsPerQuestion());
-		resp.put("readinessvisible", !"off".equals(Forgetting.settings(engine::setting).alerts)); // one-time "Tu supervisor ve tu preparación" notice
+		resp.put("readinessvisible", !"off".equals(engine.forgetting().alerts)); // one-time "Tu supervisor ve tu preparación" notice
 		resp.put("learnsize", LearningEngine.sizeSetting(engine.setting("testu_learn_size"), 6, 1, 30));
 		resp.put("improvesize", LearningEngine.sizeSetting(engine.setting("testu_improve_size"), 10, 1, 30));
 		// Daily Challenge streak (StreakCalc) and badges: one dailychallengeset query over all history, attempts already loaded.
@@ -3311,7 +3311,7 @@ public class TestULearningModule extends TestUBaseModule
 	/**
 	 * Upkeep (spec section 6) of the learner's topics, the one computation person.json and upkeep.json share: puts upkeep and
 	 * upkeepreason on each topicState in inStates (topic id -> engine.topicState) and returns the return day (null = none).
-	 * Org-local days (StreakCalc's). inSettings: Forgetting.settings, read once per request. StreakCalc.compute only: no protector writes.
+	 * Org-local days (StreakCalc's). inSettings: engine.forgetting(). StreakCalc.compute only: no protector writes.
 	 */
 	java.time.LocalDate putUpkeep(LearningEngine engine, MediaArchive archive, LearningEngine.Content c, LearningEngine.Learner l,
 			java.util.Map<String, JSONObject> inStates, Forgetting.Settings inSettings, Date now)
