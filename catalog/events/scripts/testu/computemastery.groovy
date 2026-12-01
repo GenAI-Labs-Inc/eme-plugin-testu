@@ -155,3 +155,7 @@ if (ddel) daily.deleteAll(ddel, null)
 
 log.info("testu computemastery: " + mastery[0] + " rows from " + mastery[1] + " answers, " + mastery[2] + " stale rows pruned; "
   + dsave.size() + " tutordaily, " + qsave.size() + " tutorquestion (" + classified + " classified this run); " + purgedSessions + " expired learningsession rows purged")
+if ("true".equals(archive.getCatalogSettingValue("testu_areacompare"))) {
+  try { tech.genailabs.tutor.AreaMetric.recomputeWeek(archive, new Date()) }
+  catch (Exception e) { log.error("testu computemastery: area metric recompute failed: " + e.getMessage(), e) }
+}
