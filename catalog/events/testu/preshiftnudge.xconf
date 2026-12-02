@@ -1,0 +1,8 @@
+<page>
+  <property name="eventname">TestU: pre-shift nudge</property>
+  <property name="eventdescription">From the org's hour (testu_preshift_hour, default 18:00, learner-local) on a learner's last rest or pause day before returning to the shift: one push and one email "Mañana vuelves al turno", only when a required topic needs a review. Once per learner and day. Off when catalog setting testu_preshift_nudge is off; independent of the supervisor alerts. Same audience as the Daily Challenge email (testu_dailychallengeemail, testu_dailychallengeemail_only)</property>
+  <property name="enabled">true</property>
+  <property name="period">15m</property>
+  <property name="delay">10m</property>
+  <path-action name="Script.run"><script>/${catalogid}/events/scripts/testu/preshiftnudge.groovy</script></path-action>
+</page>

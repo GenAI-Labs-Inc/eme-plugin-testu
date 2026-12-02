@@ -2959,6 +2959,12 @@ public class TestULearningModule extends TestUBaseModule
 		return new SupervisorDigest(this, archive).run();
 	}
 
+	/** Periodic (catalog event preshiftnudge): see PreshiftNudge.run. Returns the number of learners nudged. */
+	public int preshiftNudge(MediaArchive archive)
+	{
+		return new PreshiftNudge(this, archive).run();
+	}
+
 	/**
 	 * services/testu/learn/upkeepdigestpreview.json -- GET = preview {ok, to, from, subject, html, rows, eligible} of the digest the signed-in
 	 * supervisor would get now (every current Acción row of their Unidad, emailed or not); user=<id> (org admins only) previews that
