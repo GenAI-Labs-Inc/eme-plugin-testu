@@ -2953,6 +2953,76 @@ public class TestULearningModule extends TestUBaseModule
 		reply(inReq, out);
 	}
 
+	/** Periodic (catalog event upkeepdigest): see SupervisorDigest.run. Returns the number of emails sent. */
+	public int upkeepDigest(MediaArchive archive)
+	{
+		return new SupervisorDigest(this, archive).run();
+	}
+
+	/**
+	 * services/testu/learn/upkeepdigestpreview.json -- GET = preview {ok, to, from, subject, html, rows, eligible} of the digest the signed-in
+	 * supervisor would get now (every current Acción row of their Unidad, emailed or not); user=<id> (org admins only) previews that
+	 * supervisor's. Sends nothing. html/subject are null when there are no rows; eligible = the job would mail them (switch,
+	 * allowlist, alerts not off, notify=email).
+	 */
+	public void upkeepDigestPreview(WebPageRequest inReq) throws Exception
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		if (learnUrl(archive) == null)
+		{
+			fail(inReq, 409, "learnurl_not_configured");
+			return;
+		}
+		SupervisorDigest d = new SupervisorDigest(this, archive);
+		Data u = freshUser(archive, user);
+		String other = param(inReq, "user");
+		if (other != null && !other.equals(u.getId()))
+		{
+			Set<String> scope = d.weekly.adminScope(u.getId(), rolePermissions(archive, u.getId(), new java.util.HashMap<>()));
+			if (scope == null || !scope.isEmpty())
+			{
+				fail(inReq, 403, "org_admins_only");
+				return;
+			}
+			u = (Data) archive.getSearcher("user").searchById(other);
+			if (u == null)
+			{
+				fail(inReq, 404, "unknown_user");
+				return;
+			}
+		}
+		java.util.List<SupervisorDigest.Row> rows = d.select(d.actionRows(), new java.util.HashSet<>()).get(u.getId());
+		JSONObject out = new JSONObject();
+		out.put("ok", Boolean.TRUE);
+		out.put("to", u.get("email"));
+		out.put("from", emailFrom(archive));
+		out.put("eligible", d.mayReceive(u.get("email")) && SupervisorDigest.enabled(new LearningEngine(archive).forgetting()));
+		JSONArray list = new JSONArray();
+		if (rows != null)
+		{
+			Object[] mail = d.mail(u, rows);
+			out.put("subject", mail[0]);
+			out.put("html", mail[1]);
+			for (SupervisorDigest.Row r : rows)
+			{
+				JSONObject o = new JSONObject();
+				o.put("id", r.id);
+				o.put("name", r.name);
+				o.put("topic", r.topicname);
+				o.put("reason", r.reason);
+				o.put("returnday", r.returnday);
+				list.add(o);
+			}
+		}
+		out.put("rows", list);
+		reply(inReq, out);
+	}
+
 	/** Content-ID of the tutor's picture inside a TestU email; the HTML points at it with src="cid:...". */
 	public static final String AVATAR_CID = "tutoravatar";
 

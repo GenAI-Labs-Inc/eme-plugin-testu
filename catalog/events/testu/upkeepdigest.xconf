@@ -1,0 +1,8 @@
+<page>
+  <property name="eventname">TestU: supervisor digest email</property>
+  <property name="eventdescription">Daily, first run at or after 07:00 org-local: emails each team manager the people of their Unidad who newly reached Acción (forgetting model), once per row. Nothing when the org sets alerts to off or notify to console. On unless catalog setting testu_upkeepdigest is false (testu_upkeepdigest_only = test allowlist); no role permission, being the Unidad's manager is the gate</property>
+  <property name="enabled">true</property>
+  <property name="period">15m</property>
+  <property name="delay">8m</property>
+  <path-action name="Script.run"><script>/${catalogid}/events/scripts/testu/upkeepdigest.groovy</script></path-action>
+</page>
