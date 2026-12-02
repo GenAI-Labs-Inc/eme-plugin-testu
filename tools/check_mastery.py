@@ -32,6 +32,8 @@ admin = login(os.environ["EME_USER"], os.environ["EME_PASSWORD"])
 
 
 def fid(v):
+    if isinstance(v, list):  # list fields can come back as [{id, name}]; the engine reads the first value
+        v = v[0] if v else None
     return v.get("id") if isinstance(v, dict) else v
 
 

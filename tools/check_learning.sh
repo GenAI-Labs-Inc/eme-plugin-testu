@@ -289,7 +289,7 @@ try:
     ids1 = [i["questionid"] for i in dc1["items"]]
     dc_invariants("dc cold start", dc1)
     ok("dc cold start: new past maxnew only via newfill/newcap", "newcap" in stored_inputs().get("relaxations", []) or dc1["newcount"] <= stored_inputs().get("maxnew"), stored_inputs())
-    ok("dc 0 learning-answered: all new, dc-v0", dc1["algorithmversion"] == "dc-v0" and dc1["newcount"] == len(ids1) == dc1["total"] and dc1["reinforcementcount"] == 0, dc1)
+    ok("dc 0 learning-answered: all new, dc-v1", dc1["algorithmversion"] == "dc-v1" and dc1["newcount"] == len(ids1) == dc1["total"] and dc1["reinforcementcount"] == 0, dc1)
     ok("dc same set on second call", ids1 == [i["questionid"] for i in dc2["items"]], (ids1, dc2["items"]))
     inp = stored_inputs()
     ok("dc assignment_data_unavailable reason", inp.get("topicsreason") == "assignment_data_unavailable", inp)
@@ -485,7 +485,7 @@ try:
             day = datetime.date.fromisoformat(d.get("localdate", "1970-01-01"))
             ok(f"dc timezone {tz}: localdate/id in {expect_tz}, stored date + timezone + version + created, reason {reason}",
                d.get("timezone") == expect_tz and day in (before_day, after_day) and len(rows) == 1 and rows[0][0] == f"{USER}_{day.strftime('%Y%m%d')}"
-               and src.get("localdate") == d["localdate"] and src.get("timezone") == expect_tz and fid(src.get("algorithmversion")) == "dc-v0" and src.get("datecreated")
+               and src.get("localdate") == d["localdate"] and src.get("timezone") == expect_tz and fid(src.get("algorithmversion")) == "dc-v1" and src.get("datecreated")
                and json.loads(src.get("inputs", "{}")).get("timezonereason") == reason, (d.get("timezone"), d.get("localdate"), rows))
             return d
         d1 = tz_case("Pacific/Kiritimati", "Pacific/Kiritimati", None)
@@ -734,7 +734,9 @@ try:
     latest = {}
     for k, x in enumerate(s1):
         correct, conf = (False, "confident") if x == a else (True, "notsure") if x == b else (False, "notsure") if x == c else (True, "confident")
-        answer(x, correct, conf, "learn", NOW - datetime.timedelta(days=9) + datetime.timedelta(minutes=k))
+        # class 4 (the rest) answered minutes ago: R ~ 1, nothing faded, so improve-v2 falls back to harder first (spec: dc-v1 = dc-v0 when every R = 1)
+        at = NOW - datetime.timedelta(days=9) + datetime.timedelta(minutes=k) if x in (a, b, c) else NOW - datetime.timedelta(minutes=len(s1) - k)
+        answer(x, correct, conf, "learn", at)
         latest[x] = (correct, conf, 0)
     st = state(T)
     t = topic_of(st, T)
@@ -787,7 +789,7 @@ try:
     if noexp:
         ok("no_expert_questions reason", sec_all[noexp]["expertevidence"] == {"ok": False, "reason": "no_expert_questions"}, sec_all[noexp])
     if experts and len(experts) <= 6:
-        answer(experts[0], False, "notsure", "learn", NOW - datetime.timedelta(days=8))
+        answer(experts[0], False, "notsure", "learn", NOW)  # after the class-4 seeds above, so it is the latest
         latest[experts[0]] = (False, "notsure", 0)
         s = next(s for s in topic_of(state(T), T)["sections"] if s["id"] == S1)
         ok("one expert question wrong -> insufficient", s["expertevidence"] == {"ok": False, "reason": "insufficient"}, s["expertevidence"])
@@ -840,7 +842,9 @@ try:
     dc_invariants("dc all answered", d)
     inp = stored_inputs()
     ok("dc 0 unanswered: all reinforcement, size n", d["newcount"] == 0 and d["reinforcementcount"] == len(d["items"]) == inp.get("n") > 0, (d["newcount"], d["reinforcementcount"], inp))
-    ok("dc small fresh pool: cooldown and topic cap relaxations recorded", inp.get("relaxations") == ["cooldown", "topiccap"], inp)
+    # every question is cooling; the cap (n/2 per topic) needs relaxing only when a topic has fewer than n/2 (pure LearningEngineCheck covers topiccap)
+    want = ["cooldown"] + (["topiccap"] if len(TOPICS) > 1 and min(len(SEQ[t]) for t in TOPICS) < (inp.get("n") or 0) // 2 else [])
+    ok(f"dc small fresh pool: relaxations {want} recorded", inp.get("relaxations") == want, inp)
     ln = must("learn done", nxt(mode="learn", topicid=T))
     t = topic_of(state(T), T)
     ok("learn complete: empty list, complete true, Improve available", ln["items"] == [] and ln["complete"] is True and t["learncomplete"] and t["improveavailable"], (ln, t["learncomplete"]))
