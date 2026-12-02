@@ -1882,7 +1882,9 @@ public class TestUAnalyticsModule extends TestUBaseModule
 	/**
 	 * upkeep.json, the "Requiere atención" list (forgetting spec section 6): every in-scope learner's topics with upkeep review or
 	 * action, action first, then return day ascending (none last). Same people and guard as person.json (loadAnalytics' users).
-	 * Answers only, never tutor chat content. testu_readiness_notify=email behaves as console (no supervisor mapping yet).
+	 * Answers only, never tutor chat content. Each row carries the learner's Unidad (team name, teamid); top level: settings,
+	 * notify (testu_readiness_notify), emailedtoday (supervisors emailed today) and unitsnomanager (Unidades with action rows and
+	 * no manager: their alerts reach the console only).
 	 */
 	public void loadUpkeep(WebPageRequest inReq)
 	{
@@ -1895,13 +1897,47 @@ public class TestUAnalyticsModule extends TestUBaseModule
 				return;
 		}
 		MediaArchive archive = getMediaArchive(inReq);
+		Map<String, Data> allteams = (Map<String, Data>) a.get("allteams");
+		Date now = new Date();
+		Forgetting.Settings[] fsOut = new Forgetting.Settings[1];
+		List<JSONObject> rows = upkeepRows(archive, ((Map<String, Data>) a.get("users")).values(), allteams, now, fsOut);
+		Forgetting.Settings fs = fsOut[0];
+		java.util.Set<String> actionTeams = new HashSet<>();
+		for (JSONObject r : rows)
+		{
+			if ("action".equals(r.get("upkeep")) && r.get("teamid") != null)
+				actionTeams.add((String) r.get("teamid"));
+		}
+		JSONObject settings = new JSONObject();
+		settings.put("alerts", fs.alerts);
+		settings.put("scope", fs.scope);
+		settings.put("graceday", fs.graceDays);
+		JSONObject resp = new JSONObject();
+		resp.put("ok", Boolean.TRUE);
+		resp.put("settings", settings);
+		resp.put("notify", fs.notify);
+		resp.put("emailedtoday", emailedToday(archive, now));
+		resp.put("unitsnomanager", Forgetting.unitsWithoutManager(actionTeams, allteams));
+		JSONArray out = new JSONArray();
+		out.addAll(rows);
+		resp.put("rows", out);
+		reply(inReq, resp);
+	}
+
+	/**
+	 * Every current upkeep review/action row of inUsers, sorted (action first, return day ascending with none last, then name):
+	 * user, name, topicid, topicname, upkeep, upkeepreason, freshness, returnday, team (Unidad name; null = no unit), teamid.
+	 * The one computation upkeep.json and the supervisor digest share. inFsOut[0] gets the org's Forgetting.Settings (read from
+	 * the first learner's engine, or a fresh engine when there are no learners).
+	 */
+	List<JSONObject> upkeepRows(MediaArchive archive, Collection<Data> inUsers, Map<String, Data> inTeams, Date now, Forgetting.Settings[] inFsOut)
+	{
 		TestULearningModule learningModule = (TestULearningModule) getModuleManager().getBean("TestULearningModule");
 		Forgetting.Settings fs = null; // the first learner's engine reads it, once per request
-		Date now = new Date();
 		List<JSONObject> rows = new ArrayList<>();
 		// ponytail: one loadFor + one StreakCalc + one dailychallengeset query per learner, fine at pilot scale (~hundreds);
 		// past a few thousand learners store upkeep on tutormastery at computemastery time and read the rows here.
-		for (Data u : ((Map<String, Data>) a.get("users")).values())
+		for (Data u : inUsers)
 		{
 			Object[] loaded = learningModule.loadFor(archive, u);
 			LearningEngine engine = (LearningEngine) loaded[0];
@@ -1914,6 +1950,11 @@ public class TestUAnalyticsModule extends TestUBaseModule
 				states.put(t.id, engine.topicState(t, learner));
 			}
 			java.time.LocalDate ret = learningModule.putUpkeep(engine, archive, c, learner, states, fs, now);
+			String teamid = u.get("team");
+			if (teamid != null && teamid.isEmpty())
+				teamid = null;
+			Data team = teamid == null || inTeams == null ? null : inTeams.get(teamid);
+			String teamName = teamid == null ? null : (team != null && team.getName() != null ? team.getName() : teamid);
 			for (JSONObject st : states.values())
 			{
 				if (!"review".equals(st.get("upkeep")) && !"action".equals(st.get("upkeep")))
@@ -1927,23 +1968,31 @@ public class TestUAnalyticsModule extends TestUBaseModule
 				row.put("upkeepreason", st.get("upkeepreason"));
 				row.put("freshness", st.get("freshness"));
 				row.put("returnday", ret == null ? null : ret.toString());
+				row.put("team", teamName);
+				row.put("teamid", teamid);
 				rows.add(row);
 			}
 		}
 		rows.sort(Comparator.comparing((JSONObject r) -> "action".equals(r.get("upkeep")) ? 0 : 1)
 			.thenComparing(r -> (String) r.get("returnday"), Comparator.nullsLast(Comparator.naturalOrder()))
 			.thenComparing(r -> String.valueOf(r.get("name"))));
-		JSONObject settings = new JSONObject();
-		settings.put("alerts", fs.alerts);
-		settings.put("scope", fs.scope);
-		settings.put("graceday", fs.graceDays);
-		JSONObject resp = new JSONObject();
-		resp.put("ok", Boolean.TRUE);
-		resp.put("settings", settings);
-		JSONArray out = new JSONArray();
-		out.addAll(rows);
-		resp.put("rows", out);
-		reply(inReq, resp);
+		inFsOut[0] = fs != null ? fs : new LearningEngine(archive).forgetting();
+		return rows;
+	}
+
+	/** Distinct supervisors emailed today (org zone) by the upkeepalert digest; 0 while the table is empty. */
+	int emailedToday(MediaArchive archive, Date now)
+	{
+		ZoneId zone = (ZoneId) new LearningEngine(archive).orgZone()[0];
+		Date start = Date.from(LearningEngine.challengeDate(now, zone).atStartOfDay(zone).toInstant());
+		Set<String> sups = new HashSet<>();
+		for (Object o : archive.query("upkeepalert").after("emailedat", start).search())
+		{
+			String sup = ((Data) o).get("supervisor");
+			if (sup != null && !sup.isEmpty())
+				sups.add(sup);
+		}
+		return sups.size();
 	}
 
 	public void askAnalytics(WebPageRequest inReq)

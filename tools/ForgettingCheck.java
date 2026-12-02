@@ -177,7 +177,12 @@ public class ForgettingCheck
 		// settings
 		Forgetting.Settings bad = Forgetting.settings(id -> "abc");
 		ok("settingsFallback: all defaults + reasons", bad.margin == 5 && bad.graceDays == 2 && bad.preshiftHour == 18 && bad.target == 0.85 && "noshow".equals(bad.alerts)
-			&& "required".equals(bad.scope) && "console".equals(bad.notify) && bad.preshift && !bad.reasons.isEmpty(), bad.reasons);
+			&& "required".equals(bad.scope) && "email".equals(bad.notify) && bad.preshift && !bad.reasons.isEmpty(), bad.reasons);
+		ok("settings: notify bogus -> email with a reason", "email".equals(Forgetting.settings(id -> "testu_readiness_notify".equals(id) ? "bogus" : null).notify)
+			&& Forgetting.settings(id -> "testu_readiness_notify".equals(id) ? "bogus" : null).reasons.contains("testu_readiness_notify_invalid"), "");
+		ok("settings: notify blank -> email; console -> console; email -> email", "email".equals(Forgetting.settings(id -> null).notify)
+			&& "console".equals(Forgetting.settings(id -> "testu_readiness_notify".equals(id) ? "console" : null).notify)
+			&& "email".equals(Forgetting.settings(id -> "testu_readiness_notify".equals(id) ? "email" : null).notify), "");
 		Forgetting.Settings blank = Forgetting.settings(id -> null);
 		ok("settings blank -> defaults, no reasons", blank.margin == 5 && blank.reasons.isEmpty() && Forgetting.settings(id -> "  ").reasons.isEmpty(), blank.reasons);
 		Map<String, String> cfg = new HashMap<>();
@@ -195,6 +200,16 @@ public class ForgettingCheck
 		cfg.put("testu_preshift_nudge", "false");
 		Forgetting.Settings s8 = Forgetting.settings(cfg::get);
 		ok("settings: grace 14, target 0.9, nudge false", s8.graceDays == 14 && s8.target == 0.9 && !s8.preshift, "");
+
+		// unitsWithoutManager: distinct enabled teams in the action rows with no manager; unknown/missing ids are skipped
+		Map<String, org.openedit.Data> teams = new HashMap<>();
+		teams.put("t1", team("t1", "Uno", "u1", "true"));
+		teams.put("t2", team("t2", "Dos", null, "true"));
+		teams.put("t3", team("t3", "Tres", "", null));
+		teams.put("t4", team("t4", "Cuatro", null, "false"));
+		ok("unitsWithoutManager: t2,t3 counted once each; t1 has manager, t4 disabled, ghost/null/blank skipped",
+			Forgetting.unitsWithoutManager(java.util.Arrays.asList("t1", "t2", "t2", "t3", "t4", "ghost", null, ""), teams) == 2, "");
+		ok("unitsWithoutManager: nothing -> 0", Forgetting.unitsWithoutManager(new ArrayList<String>(), teams) == 0 && Forgetting.unitsWithoutManager(java.util.Arrays.asList("t2"), null) == 0, "");
 
 		// returnDay (today 2026-11-26, mindays 5)
 		StreakCalc.In ri = rin("2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25");
@@ -432,6 +447,18 @@ public class ForgettingCheck
 			out.add(a);
 		}
 		return out;
+	}
+
+	static org.openedit.Data team(String id, String name, String manager, String enabled)
+	{
+		org.openedit.data.BaseData d = new org.openedit.data.BaseData();
+		d.setId(id);
+		d.setName(name);
+		if (manager != null)
+			d.setValue("manager", manager);
+		if (enabled != null)
+			d.setValue("enabled", enabled);
+		return d;
 	}
 
 	static void ok(String name, boolean pass, Object detail)

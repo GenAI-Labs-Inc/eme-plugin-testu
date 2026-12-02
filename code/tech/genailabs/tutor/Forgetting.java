@@ -202,9 +202,36 @@ public final class Forgetting
 	{
 		public int margin = 5, graceDays = 2, preshiftHour = 18;
 		public double target = DEFAULT_TARGET;
-		public String alerts = "noshow", scope = "required", notify = "console"; // email behaves as console until the supervisor mapping exists
+		public String alerts = "noshow", scope = "required", notify = "email"; // console = the list only, email = also the supervisor digest
 		public boolean preshift = true;
 		public List<String> reasons = new ArrayList<>(); // e.g. "testu_retention_target_invalid"
+	}
+
+	/**
+	 * How many distinct enabled teams among inTeamIds have no manager (team.manager blank). Ids that are null, blank or not in
+	 * inTeams are skipped: a learner with no unit, or a unit that no longer exists, is not "a unit without a manager".
+	 */
+	public static int unitsWithoutManager(java.util.Collection<String> inTeamIds, Map<String, org.openedit.Data> inTeams)
+	{
+		if (inTeamIds == null || inTeams == null)
+		{
+			return 0;
+		}
+		java.util.Set<String> seen = new java.util.HashSet<>();
+		for (String id : inTeamIds)
+		{
+			org.openedit.Data t = id == null || id.isEmpty() ? null : inTeams.get(id);
+			if (t == null || "false".equals(String.valueOf(t.get("enabled"))))
+			{
+				continue;
+			}
+			String m = t.get("manager");
+			if (m == null || m.trim().isEmpty())
+			{
+				seen.add(id);
+			}
+		}
+		return seen.size();
 	}
 
 	public static Settings settings(Function<String, String> inSetting)
