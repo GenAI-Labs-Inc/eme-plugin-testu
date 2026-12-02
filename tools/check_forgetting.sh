@@ -5,7 +5,8 @@
 # person.json required topics carry upkeep/upkeepreason/freshness/percenttoday and risk.returnday; a seeded return (one finished Daily
 # Challenge 8 days ago, nothing since) plus a wrong answer today below the required level gives upkeep action/a in person.json and
 # upkeep.json; upkeep.json refuses the learner and answers the manager; testu_readiness_alerts=off -> no action rows and readinessvisible
-# false; an invalid testu_retention_target still answers 200. Backdated tutoranswer/dailychallengeset rows are written directly.
+# false; an invalid testu_retention_target still answers 200. learn/readinesspolicy.json: GET shape and defaults, POST round-trip (every setting, the critical topic set
+# replaced/cleared), subset POST keeps the rest, bad input -> 400 and nothing saved, learner -> 403; the critical set is put back at the end. Backdated tutoranswer/dailychallengeset rows are written directly.
 # Every row it writes (the learner's tutoranswer, dailychallengeset, learningsession, tutormastery, tutordaily, streakprotector,
 # learnerbadge..., topicrequirement fcheck-r1) is deleted at the end; every catalog setting it touches is put back as it was (a missing row
 # is deleted again); both test users are left disabled, with a fresh random password each run.
@@ -130,8 +131,10 @@ def ensure_user(user, password, first, role):
 
 
 # ---------------------------------------------------------------- settings: snapshot, set, restore
-SETTINGS = ["testu_timezone", "testu_streak_since", "testu_restdays", "testu_catchup_mindays", "testu_readiness_alerts", "testu_readiness_graceday",
-            "testu_readiness_scope", "testu_retention_target", "testu_freshness_margin"]
+POLICY_SETTINGS = ["testu_readiness_alerts", "testu_readiness_graceday", "testu_readiness_scope", "testu_readiness_notify", "testu_preshift_nudge",
+                   "testu_preshift_hour", "testu_retention_target", "testu_freshness_margin"]
+SETTINGS = ["testu_timezone", "testu_streak_since", "testu_restdays", "testu_catchup_mindays"] + POLICY_SETTINGS
+PRIOR_CRITICAL = None  # the org's critical topic ids before the run (readinesspolicy.json), put back at the end
 PRIOR = {sid: (es_doc("catalogsettings", sid) or {}).get("value") for sid in SETTINGS}
 
 
@@ -188,6 +191,15 @@ def upkeep(op):
     return call(op, "GET", AN + "upkeep.json")
 
 
+def policy(op, form=None):
+    """readinesspolicy.json: GET, or POST of `form`."""
+    return call(op, "GET" if form is None else "POST", LEARN + "readinesspolicy.json", form=form)
+
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def refused(res):
     """eMe's xconf permission refusal: anything but an ok JSON answer (403, or a redirect to the login page)."""
     return not (res[0] == 200 and isinstance(res[1], dict) and res[1].get("ok"))
@@ -210,6 +222,7 @@ try:
     T = st0["topics"][0]["id"]
     LS = must("learn", call(me, "GET", LEARN + "next.json?" + urlencode({"mode": "learn", "topicid": T})))["items"]
     QID, SEC = LS[0]["questionid"], LS[0]["sectionid"]
+    PRIOR_CRITICAL = sorted(t["id"] for t in must("readinesspolicy.json", policy(admin))["topics"] if t["critical"])
     put_row("topicrequirement", REQ, {"jobrole": JOBROLE, "entitytopic": T, "requiredlevel": "competent"})
     usersave(USER, "jobrole", JOBROLE)
     print(f"org today {TODAY} (UTC), topic {T} required competent for {JOBROLE}")
@@ -242,12 +255,61 @@ try:
     ok("upkeep.json admin: ok, settings {alerts, scope, graceday}", r[0] == 200 and r[1].get("ok") and set(r[1].get("settings", {})) == {"alerts", "scope", "graceday"}, r)
     ok("upkeep.json row: action/a with returnday today", mine and mine[0]["upkeep"] == "action" and mine[0]["upkeepreason"] == "a" and mine[0]["returnday"] == TODAY.isoformat(), mine)
     ok("upkeep.json rows: exactly the documented keys (no chat content)",
-       all(set(x) == {"user", "name", "topicid", "topicname", "upkeep", "upkeepreason", "freshness", "returnday"} for x in rows), rows[:3])
+       all(set(x) == {"user", "name", "topicid", "topicname", "upkeep", "upkeepreason", "freshness", "returnday", "team", "teamid"} for x in rows), rows[:3])
     ok("upkeep.json rows: only review/action, action first",
        all(x["upkeep"] in ("review", "action") for x in rows) and [x["upkeep"] for x in rows] == sorted((x["upkeep"] for x in rows), key=lambda u: u != "action"), [x["upkeep"] for x in rows])
+    ok("upkeep.json: every row has a team key; notify is email|console; emailedtoday and unitsnomanager are numbers",
+       all("team" in x for x in rows) and r[1].get("notify") in ("email", "console") and is_num(r[1].get("emailedtoday")) and is_num(r[1].get("unitsnomanager")), r)
     ok("upkeep.json refuses a learner-role user", refused(upkeep(me)), upkeep(me))
     r = upkeep(mgr)
     ok("upkeep.json answers a manager", r[0] == 200 and isinstance(r[1], dict) and r[1].get("ok") is True, r)
+
+    # ------------------------------------------------------------ readinesspolicy.json
+    g = policy(admin)
+    g = g[1] if g[0] == 200 and isinstance(g[1], dict) else {}
+    ok("readinesspolicy GET: ok, canmanage, all keys",
+       g.get("ok") is True and g.get("canmanage") is True and all(k in g for k in ("alerts", "graceday", "scope", "notify", "preshift", "preshifthour", "retentiontarget", "margin", "unitsnomanager", "topics")), g)
+    ok("readinesspolicy GET defaults: noshow/2/required/email/on/18/0.85/5",
+       (g.get("alerts"), g.get("graceday"), g.get("scope"), g.get("notify"), g.get("preshift"), g.get("preshifthour"), g.get("retentiontarget"), g.get("margin"))
+       == ("noshow", 2, "required", "email", True, 18, 0.85, 5), g)
+    ok("readinesspolicy GET: unitsnomanager is a number; topics carry id/title/required/critical, the seeded topic is required",
+       is_num(g.get("unitsnomanager")) and all(set(t) == {"id", "title", "required", "critical"} for t in g.get("topics", []))
+       and any(t["id"] == T and t["required"] is True for t in g.get("topics", [])), g.get("topics", [])[:3])
+    others = [t["id"] for t in g.get("topics", []) if t["id"] != T]
+    r = policy(admin, {"alerts": "confirmed", "graceday": "3", "scope": "critical", "notify": "console", "preshift": "off", "preshifthour": "7",
+                       "retentiontarget": "0.8", "margin": "8", "critical": T})
+    ok("readinesspolicy POST: answers the saved policy", r[0] == 200 and isinstance(r[1], dict) and (r[1].get("alerts"), r[1].get("graceday"), r[1].get("scope"), r[1].get("notify"), r[1].get("preshift"),
+       r[1].get("preshifthour"), r[1].get("retentiontarget"), r[1].get("margin")) == ("confirmed", 3, "critical", "console", False, 7, 0.8, 8), r)
+    g = policy(admin)[1]
+    ok("readinesspolicy POST persisted: GET agrees, critical = exactly the posted topic",
+       g.get("alerts") == "confirmed" and g.get("margin") == 8 and [t["id"] for t in g["topics"] if t["critical"]] == [T], g)
+    ok("readinesspolicy POST reaches upkeep.json settings", upkeep(admin)[1].get("settings") == {"alerts": "confirmed", "scope": "critical", "graceday": 3} and upkeep(admin)[1].get("notify") == "console", upkeep(admin))
+    r = policy(admin, {"margin": "6"})
+    g = r[1] if isinstance(r[1], dict) else {}
+    ok("readinesspolicy POST of a subset keeps the rest (settings and the critical set)",
+       r[0] == 200 and g.get("margin") == 6 and g.get("alerts") == "confirmed" and [t["id"] for t in g["topics"] if t["critical"]] == [T], r)
+    for name, form in (("retentiontarget=0.5", {"retentiontarget": "0.5"}), ("alerts=bogus", {"alerts": "bogus"}), ("graceday=15", {"graceday": "15"}),
+                       ("notify=sms", {"notify": "sms"}), ("preshift=maybe", {"preshift": "maybe"}), ("preshifthour=24", {"preshifthour": "24"}),
+                       ("margin=abc", {"margin": "abc"}), ("unknown critical topic", {"critical": "no-such-topic"}), ("good margin + bad target saves nothing", {"margin": "9", "retentiontarget": "0.5"})):
+        r = policy(admin, form)
+        ok(f"readinesspolicy POST {name} -> 400 with a reason", r[0] == 400 and isinstance(r[1], dict) and r[1].get("ok") is False and r[1].get("error"), r)
+    g = policy(admin)[1]
+    ok("readinesspolicy: rejected POSTs saved nothing", g.get("margin") == 6 and g.get("retentiontarget") == 0.8 and [t["id"] for t in g["topics"] if t["critical"]] == [T], g)
+    r = policy(admin, {"critical": ""})
+    ok("readinesspolicy POST critical= clears the critical set", r[0] == 200 and not any(t["critical"] for t in r[1]["topics"]), r)
+    r = policy(admin, {"critical": ",".join(others[:2] + [T])})
+    ok("readinesspolicy POST critical=list replaces the set", r[0] == 200 and sorted(t["id"] for t in r[1]["topics"] if t["critical"]) == sorted(others[:2] + [T]), r)
+    r = policy(admin, {"critical": T})
+    ok("readinesspolicy POST critical shrinks the set (others set false)", r[0] == 200 and [t["id"] for t in r[1]["topics"] if t["critical"]] == [T], r)
+    r = policy(me, {"margin": "1"})
+    ok("readinesspolicy POST as a learner -> 403", r[0] == 403, r)
+    ok("readinesspolicy GET as a learner -> 403", policy(me)[0] == 403)
+    ok("readinesspolicy: the learner's POST saved nothing", policy(admin)[1].get("margin") == 6)
+    policy(admin, {"critical": ""})
+    for sid in POLICY_SETTINGS:
+        setting(sid, None)
+    g = policy(admin)[1]
+    ok("readinesspolicy: with the settings deleted GET is back to the defaults", (g.get("alerts"), g.get("graceday"), g.get("margin"), g.get("retentiontarget")) == ("noshow", 2, 5, 0.85), g)
 
     # ------------------------------------------------------------ alerts off
     setting("testu_readiness_alerts", "off")
@@ -274,6 +336,8 @@ finally:
     safe(wipe_user_rows)
     safe(delete_rows, "topicrequirement", [REQ])
     safe(restore_settings)
+    if PRIOR_CRITICAL is not None:
+        safe(lambda: must("restore critical topics", policy(admin, {"critical": ",".join(PRIOR_CRITICAL)})))
     safe(usersave, USER, "jobrole", "")
     for u in (USER, MGR):
         safe(lambda u=u: call(admin, "POST", "/services/testu/personas/disableuser.json", form={"userid": u}))

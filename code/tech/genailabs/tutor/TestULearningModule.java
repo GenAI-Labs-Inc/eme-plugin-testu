@@ -3822,6 +3822,158 @@ public class TestULearningModule extends TestUBaseModule
 		return j;
 	}
 
+	/** Readiness policy form field -> catalog setting id. */
+	private static final java.util.Map<String, String> READINESS_SETTINGS = new java.util.LinkedHashMap<>();
+	static
+	{
+		READINESS_SETTINGS.put("alerts", "testu_readiness_alerts");
+		READINESS_SETTINGS.put("graceday", "testu_readiness_graceday");
+		READINESS_SETTINGS.put("scope", "testu_readiness_scope");
+		READINESS_SETTINGS.put("notify", "testu_readiness_notify");
+		READINESS_SETTINGS.put("preshift", "testu_preshift_nudge");
+		READINESS_SETTINGS.put("preshifthour", "testu_preshift_hour");
+		READINESS_SETTINGS.put("retentiontarget", "testu_retention_target");
+		READINESS_SETTINGS.put("margin", "testu_freshness_margin");
+	}
+
+	/**
+	 * readinesspolicy.json (canManageProgression, else 403: the console's preparacion_admin tab is an app-side gate only). GET ->
+	 * {ok, canmanage, alerts, graceday, scope, notify, preshift (boolean), preshifthour, retentiontarget, margin, unitsnomanager,
+	 * topics:[{id, title, required, critical}]}. POST takes alerts, graceday, scope, notify, preshift (on|off|true|false), preshifthour,
+	 * retentiontarget (0.70-0.95), margin, each optional (blank/absent = kept), checked by the Forgetting.settings parsers, and critical =
+	 * comma-separated topic ids that REPLACE the set of entitytopic.critical ("" = none). Invalid -> 400 {error: testu_<setting>_invalid
+	 * | bad_critical}, nothing saved.
+	 */
+	public void readinessPolicy(WebPageRequest inReq)
+	{
+		User user = requireUser(inReq);
+		if (user == null)
+		{
+			return;
+		}
+		if (!canManageProgression(inReq))
+		{
+			fail(inReq, 403, "forbidden");
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		LearningEngine engine = new LearningEngine(archive);
+		if (inReq.getRequest() != null && "POST".equalsIgnoreCase(inReq.getRequest().getMethod()))
+		{
+			java.util.Map<String, String> posted = new java.util.HashMap<>(); // setting id -> raw value
+			for (java.util.Map.Entry<String, String> e : READINESS_SETTINGS.entrySet())
+			{
+				if (param(inReq, e.getKey()) != null)
+				{
+					posted.put(e.getValue(), param(inReq, e.getKey()));
+				}
+			}
+			Forgetting.Settings checked = Forgetting.settings(posted::get);
+			if (!checked.reasons.isEmpty())
+			{
+				fail(inReq, 400, checked.reasons.get(0));
+				return;
+			}
+			if (posted.containsKey("testu_preshift_nudge"))
+			{
+				posted.put("testu_preshift_nudge", checked.preshift ? "on" : "off");
+			}
+			// the raw servlet value: eMe's getRequestParameter nulls "", but "critical=" means no critical topic (absent = keep)
+			String critical = inReq.getRequest().getParameter("critical");
+			java.util.Set<String> ids = new java.util.HashSet<>();
+			for (String t : critical == null || critical.trim().isEmpty() ? new String[0] : critical.split(",", -1))
+			{
+				if (archive.getData("entitytopic", t.trim()) == null)
+				{
+					fail(inReq, 400, "bad_critical");
+					return;
+				}
+				ids.add(t.trim());
+			}
+			JSONObject before = readinessPolicyJson(engine, archive);
+			synchronized (LearningEngine.WRITE_LOCK)
+			{
+				for (java.util.Map.Entry<String, String> e : posted.entrySet())
+				{
+					archive.setCatalogSettingValue(e.getKey(), e.getValue());
+				}
+				if (critical != null)
+				{
+					Searcher topics = archive.getSearcher("entitytopic");
+					for (Object o : archive.query("entitytopic").all().search())
+					{
+						String id = ((Data) o).getId();
+						if (ids.contains(id) != "true".equals(((Data) o).get("critical")))
+						{
+							Data d = (Data) topics.searchById(id); // the full record, not the search hit
+							d.setValue("critical", String.valueOf(ids.contains(id)));
+							topics.saveData(d, null);
+						}
+					}
+				}
+			}
+			audit(inReq, archive, "readinesspolicy.change", "readinesspolicy", "org", before, readinessPolicyJson(new LearningEngine(archive), archive));
+		}
+		JSONObject resp = readinessPolicyJson(new LearningEngine(archive), archive);
+		resp.put("ok", Boolean.TRUE);
+		resp.put("canmanage", Boolean.TRUE);
+		reply(inReq, resp);
+	}
+
+	private JSONObject readinessPolicyJson(LearningEngine engine, MediaArchive archive)
+	{
+		Forgetting.Settings fs = engine.forgetting();
+		JSONObject j = new JSONObject();
+		j.put("alerts", fs.alerts);
+		j.put("graceday", fs.graceDays);
+		j.put("scope", fs.scope);
+		j.put("notify", fs.notify);
+		j.put("preshift", fs.preshift);
+		j.put("preshifthour", fs.preshiftHour);
+		j.put("retentiontarget", fs.target);
+		j.put("margin", fs.margin);
+		// shortcut: units with a learner and no manager, not only those with action rows (that needs the heavy upkeepRows pass); the console only uses it as a hint
+		java.util.Map<String, Data> teams = new java.util.HashMap<>();
+		for (Object o : archive.query("team").all().search())
+		{
+			teams.put(((Data) o).getId(), (Data) o);
+		}
+		java.util.Set<String> learnerTeams = new java.util.HashSet<>();
+		HitTracker users = archive.query("user").all().search();
+		users.enableBulkOperations();
+		for (Object o : users)
+		{
+			Data u = (Data) o;
+			if (TestUAnalyticsModule.countsAsPerson(u.getId(), u))
+			{
+				learnerTeams.add(u.get("team"));
+			}
+		}
+		j.put("unitsnomanager", Forgetting.unitsWithoutManager(learnerTeams, teams));
+		java.util.Set<String> required = new java.util.HashSet<>();
+		for (Object o : archive.query("topicrequirement").all().search())
+		{
+			Data r = (Data) o;
+			if (r.get("requiredlevel") != null && !r.get("requiredlevel").isEmpty())
+			{
+				required.add(r.get("entitytopic"));
+			}
+		}
+		JSONArray list = new JSONArray();
+		for (Object o : archive.query("entitytopic").all().search())
+		{
+			Data t = (Data) o;
+			JSONObject e = new JSONObject();
+			e.put("id", t.getId());
+			e.put("title", t.getName());
+			e.put("required", required.contains(t.getId()));
+			e.put("critical", "true".equals(t.get("critical")));
+			list.add(e);
+		}
+		j.put("topics", list);
+		return j;
+	}
+
 	/** inValue as an integer in inLo..inHi, else null (no rounding of "1.5", no junk). */
 	private static Integer strictInt(String inValue, int inLo, int inHi)
 	{
