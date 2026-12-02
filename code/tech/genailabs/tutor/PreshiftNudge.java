@@ -22,7 +22,7 @@ import org.openedit.hittracker.HitTracker;
  * The pre-shift nudge (catalog event preshiftnudge, every 15 min): on a learner's last rest or pause day, from the org's hour
  * (testu_preshift_hour, learner-local) on, a push and an email "Mañana vuelves al turno" when a topic of their post is
  * conviene_repasar or necesita_repaso. One per learner and day: a dailychallengeemail row <user>_<yyyyMMdd>_preshift is saved
- * before sending and covers both. Gated by the Daily Challenge email's mayReceive; off when testu_preshift_nudge is off (independent
+ * before sending and covers both. The push goes to every due learner; the email is gated by the Daily Challenge email's mayReceive and an address; off when testu_preshift_nudge is off (independent
  * of the supervisor alerts). The push names no topics; the email does. Answers only, never tutor chat. Copy: docs/copy/preparacion-supervisor.es.md.
  */
 public class PreshiftNudge
@@ -53,6 +53,12 @@ public class PreshiftNudge
 		String today = StreakCalc.skipKind(inIn, inToday);
 		return inOn && inAnyNotFresh && inHourNow >= inHour && ("paused".equals(today) || "shiftrest".equals(today))
 				&& StreakCalc.skipKind(inIn, inToday.plusDays(1)) == null;
+	}
+
+	/** The push goes to every due learner; the email only to one with an address that the Daily Challenge email's mayReceive lets through. */
+	public static boolean emailAllowed(String inEmail, boolean inMayReceive)
+	{
+		return inMayReceive && inEmail != null && !inEmail.trim().isEmpty();
 	}
 
 	/** {title, state label} of the topics of inStates (engine.topicState) required for the learner whose freshness is not al_dia; scope "critical" keeps the critical ones. */
@@ -121,8 +127,7 @@ public class PreshiftNudge
 			Data u = (Data) hit;
 			try
 			{
-				String email = u.get("email");
-				if (email == null || email.trim().isEmpty() || !TestUAnalyticsModule.countsAsPerson(u.getId(), u)) // shortcut: a learner without an email gets no push either, the one dedupe row rides on the email send
+				if (!TestUAnalyticsModule.countsAsPerson(u.getId(), u))
 				{
 					continue;
 				}
@@ -135,7 +140,7 @@ public class PreshiftNudge
 					continue;
 				}
 				StreakCalc.In sin = TestULearningModule.skipInput(weekly.engine, archive, u.getId(), local.toLocalDate());
-				if (!due(sin, local.toLocalDate(), local.getHour(), fs.preshiftHour, true, true) || !module.mayReceive(archive, u))
+				if (!due(sin, local.toLocalDate(), local.getHour(), fs.preshiftHour, true, true))
 				{
 					continue;
 				}
@@ -147,7 +152,8 @@ public class PreshiftNudge
 					states.add(engine.topicState(t, (LearningEngine.Learner) loaded[2]));
 				}
 				List<String[]> topics = stale(states, fs.scope);
-				if (!topics.isEmpty() && weekly.sendOnce(sent, key, u, zone, now, () -> push(u, now, topics, learnurl)))
+				boolean mail = emailAllowed(u.get("email"), module.mayReceive(archive, u));
+				if (!topics.isEmpty() && weekly.sendOnce(sent, key, u, zone, now, () -> push(u, now, topics, learnurl, mail)))
 				{
 					n++;
 				}
@@ -160,8 +166,8 @@ public class PreshiftNudge
 		return n;
 	}
 
-	/** The push (a learnernotification, kind preshift, no topic: the tap opens Hoy) and then the email {subject, html, link, fromname, inline image}; sendOnce has claimed the day's row already. */
-	Object[] push(Data u, Instant inNow, List<String[]> inTopics, String inLearnurl)
+	/** The push (a learnernotification, kind preshift, no topic: the tap opens Hoy), then the email {subject, html, link, fromname, inline image}, null when inMail is false (sendOnce sends nothing); sendOnce has claimed the day's row already. */
+	Object[] push(Data u, Instant inNow, List<String[]> inTopics, String inLearnurl, boolean inMail)
 	{
 		Date now = Date.from(inNow);
 		Searcher ns = archive.getSearcher("learnernotification");
@@ -178,6 +184,10 @@ public class PreshiftNudge
 		n.setValue("text", PUSH_TEXT);
 		ns.saveData(n, null);
 		module.pushMission(archive, (TestUSocialModule) module.getModuleManager().getBean("TestUSocialModule"), n, now);
+		if (!inMail)
+		{
+			return null;
+		}
 		Data persona = TestULearningModule.persona(archive);
 		String tutor = persona == null || persona.getName() == null ? "TestU" : persona.getName();
 		Object[] avatar = module.avatarRef(archive, persona, inLearnurl);

@@ -140,7 +140,11 @@ public class WeeklySummaryEmail
 		inSent.saveData(row, null);
 		try
 		{
-			module.sendMail(archive, u.get("email"), inMail.build());
+			Object[] mail = inMail.build();
+			if (mail != null) // a Mail may do its own work and decline the email (PreshiftNudge: push only)
+			{
+				module.sendMail(archive, u.get("email"), mail);
+			}
 			return true;
 		}
 		catch (Exception e)
