@@ -63,7 +63,7 @@ public class TestUUserModule extends TestUBaseModule
 		// Resumen, Actividad, Dominio, Personas and the IRIS panel from every admin (2026-09-24).
 		String[] permKeys = new String[] {"personas_manage", "personas_operate", "analytics_manage", "analytics_operate", "training_manage", "training_operate",
 			// One per console tab (catalog/data/lists/permissionsapp/testuadmin.xml): the left menu shows a tab only with its permission.
-			"resumen_admin", "actividad_admin", "dominio_admin", "prevision_admin", "personas_admin", "conversaciones_admin", "terminos_admin", "progresion_admin", "certificaciones_admin"};
+			"resumen_admin", "actividad_admin", "dominio_admin", "prevision_admin", "personas_admin", "conversaciones_admin", "terminos_admin", "progresion_admin", "certificaciones_admin", "preparacion_admin", "atencion_admin"};
 		JSONArray perms = new JSONArray();
 		if (p != null)
 		{
