@@ -1,6 +1,6 @@
 # Forgetting model (memory decay) — design
 
-Date: 2026-11-30. Status: approved by Diego 2026-11-30. Next: implementation plan (superpowers:writing-plans).
+Date: 2026-11-30. Status: approved by Diego 2026-11-30. Server shipped (plan `2026-11-30-forgetting-model.md`, merged to testu main 2026-12-01). UI and supervisor email approved on the real-look prototype 2026-12-02 (amendment below); plan `2026-12-02-forgetting-ui.md`.
 Builds on: `2026-09-14-learning-engine.md` (mastery v1, dc-v0, risk classes) and `2026-11-30-streak-and-session-size-design.md` (motivacion: streak, pauses, shift pattern, Puesta al día).
 Research: side-session notes `forgetting-research.md` (sources) and `prepilot-answers-findings.md`.
 
@@ -131,7 +131,7 @@ New algorithm versions: **dc-v1** (Daily Challenge), **improve-v2**. Everything 
 
 ### 5. What the learner sees (Spanish copy; final wording at the prototype)
 
-- The earned label never drops by time. Next to it, a status chip: "Al día" / "Conviene repasar" / "Necesita repaso". No %, no counts.
+- The earned label never drops by time. The status rides in the topic's existing pill, "<Nivel> · <estado>" (amendment 2026-12-02): "Competente · Al día" / "Competente · Conviene repasar" / "Competente · Necesita repaso". No %, no counts.
 - **Return** has one definition everywhere (card, grace window, readiness "since the return"): the day the motivacion design's Puesta al día trigger fires (≥ `testu_catchup_mindays` consecutive skipped, missed, paused or shift-rest days). This design depends on motivacion shipping first: `learnershift`, pauses and the catch-up trigger. *(My call.)* The return card, e.g.:
 
   > "¡Bienvenido de vuelta! Llegaste a Competente en Ciberseguridad. Después de 14 días es normal olvidar algo: con unos 5 minutos de repaso vuelves a estar al día antes de tu turno."
@@ -168,14 +168,15 @@ States:
 | `testu_readiness_alerts` | off · confirmed (a, c) · confirmed + no-show (a–c) · everything (a–d) | confirmed + no-show (Diego, 2026-11-30) |
 | `testu_readiness_graceday` | days after return | 2 |
 | `testu_readiness_scope` | required topics · critical topics only | required |
-| `testu_readiness_notify` | console only · console + email | console only |
+| `testu_readiness_notify` | console only · console + email | console + email (amendment 2026-12-02) |
 | `testu_preshift_nudge` | on/off + hour | on, 18:00 org time |
-| `testu_retention_target` | 0.70–0.95 | 0.85 |
+| `testu_retention_target` | presets Flexible 0.80 · Normal 0.85 · Exigente 0.90 (amendment 2026-12-02; the server still accepts 0.70–0.95) | 0.85 |
 
 - **Critical topic** = new boolean `entitytopic.critical`, admin-only.
 - **Transparency**: whenever alerts are not off, learners see once, and in Profile: "Tu supervisor ve tu preparación en los temas requeridos."
 - **Recipients**: console users with the manager/training roles see the "Requiere atención" list.
-  - *Open:* there is no per-learner supervisor field today (roles only), so "email to the learner's supervisor" needs one, or a per-area address list.
+  - **Supervisor** (amendment 2026-12-02) = `team.manager` of the learner's own Unidad (`user.team`). No parent walk-up. A Unidad without a manager keeps its alerts in the console only; Preparación shows how many Unidades have none.
+  - With `testu_readiness_notify=email`, each supervisor gets at most one email a day, only when their Unidad has `action` rows not emailed before. Rows are keyed by learner × topic × return day × reason, so a row that stays `action` is emailed once.
   - Alerts never include tutor chat content.
 
 ## Constraints
@@ -198,6 +199,16 @@ States:
   - server: new fields in `state.json` / `person.json`, settings validation and fallbacks.
 - A small simulation script: a learner 7x7 / 14x14 with daily light practice vs none. It shows that light practice keeps `al_dia`, a 14-day gap yields `conviene_repasar` (not a two-band drop) for a well-learned topic, and the Daily Challenge size stays within limits. Use it to sanity-check the defaults before shipping.
 
+## Amendment 2026-12-02 (UI approval on the real-look prototype)
+
+Diego approved the prototype "Olvido: prototipos TestU (diseño real)" (artifact VPSjCuM47AksT7Mj6hGMBy v9) and these calls:
+
+1. After real wrong answers, "Siguiente paso" never shows a lowered level. It names the concepts and says they will be back "al día en <earned level>".
+2. Freshness has no separate chip: it is the second half of the existing topic pill. Pill colour = the level's colour when `al_dia`, amber for `conviene_repasar`, red for `necesita_repaso`. Tapping the pill shows a one-sentence tooltip for level + state, ending "Tu nivel ganado no baja."
+3. Retention target = three presets in the console (above).
+4. The pre-shift push names no topics (lock screen). The pre-shift email may name them.
+5. Supervisor email is in scope now and on by default (§6 Recipients).
+
 ## Open
 
-- Supervisor mapping for email alerts (see §6). Not blocking: default is console only. May come from the Áreas work.
+- None blocking. Unidades without a manager are listed in Preparación so the org can fill them.
