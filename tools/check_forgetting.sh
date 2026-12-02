@@ -241,7 +241,8 @@ try:
     ok("person.json risk.returnday null without a return", "returnday" in p["risk"] and p["risk"]["returnday"] is None, p["risk"].get("returnday"))
 
     # ------------------------------------------------------------ seeded return + wrong answer today below required -> action a
-    seed_done(TODAY - datetime.timedelta(days=8))  # 7 missed days since: return = today
+    seed_done(TODAY - datetime.timedelta(days=8))  # 7 missed days since
+    seed_done(TODAY)  # a missed-only break ends with a Daily Challenge done (Forgetting.returnDay): return = today
     seed_answer(QID, SEC, False, "learn", NOW)
     p = person()
     rt = required_topic(p)
