@@ -2962,7 +2962,7 @@ public class TestULearningModule extends TestUBaseModule
 	/**
 	 * services/testu/learn/upkeepdigestpreview.json -- GET = preview {ok, to, from, subject, html, rows, eligible} of the digest the signed-in
 	 * supervisor would get now (every current Acción row of their Unidad, emailed or not); user=<id> (org admins only) previews that
-	 * supervisor's. Sends nothing. html/subject are null when there are no rows; eligible = the job would mail them (switch,
+	 * supervisor's. 403 unless an org admin or a team manager. Sends nothing. html/subject are null when there are no rows; eligible = the job would mail them (switch,
 	 * allowlist, alerts not off, notify=email).
 	 */
 	public void upkeepDigestPreview(WebPageRequest inReq) throws Exception
@@ -2980,11 +2980,16 @@ public class TestULearningModule extends TestUBaseModule
 		}
 		SupervisorDigest d = new SupervisorDigest(this, archive);
 		Data u = freshUser(archive, user);
+		Set<String> scope = d.weekly.adminScope(u.getId(), rolePermissions(archive, u.getId(), new java.util.HashMap<>()));
+		if (scope == null) // before any org-wide work: neither an org admin nor the manager of a team
+		{
+			fail(inReq, 403, "supervisors_only");
+			return;
+		}
 		String other = param(inReq, "user");
 		if (other != null && !other.equals(u.getId()))
 		{
-			Set<String> scope = d.weekly.adminScope(u.getId(), rolePermissions(archive, u.getId(), new java.util.HashMap<>()));
-			if (scope == null || !scope.isEmpty())
+			if (!scope.isEmpty())
 			{
 				fail(inReq, 403, "org_admins_only");
 				return;
@@ -3001,7 +3006,7 @@ public class TestULearningModule extends TestUBaseModule
 		out.put("ok", Boolean.TRUE);
 		out.put("to", u.get("email"));
 		out.put("from", emailFrom(archive));
-		out.put("eligible", d.mayReceive(u.get("email")) && SupervisorDigest.enabled(new LearningEngine(archive).forgetting()));
+		out.put("eligible", u.get("email") != null && !u.get("email").trim().isEmpty() && d.mayReceive(u.get("email")) && SupervisorDigest.enabled(new LearningEngine(archive).forgetting()));
 		JSONArray list = new JSONArray();
 		if (rows != null)
 		{

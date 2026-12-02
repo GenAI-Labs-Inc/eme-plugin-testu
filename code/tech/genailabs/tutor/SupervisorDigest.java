@@ -277,7 +277,7 @@ public class SupervisorDigest
 				a.setId(r.id);
 				a.setValue("user", r.user);
 				a.setValue("topic", r.topicid);
-				a.setValue("reason", r.reason);
+				a.setValue("upkeepreason", r.reason);
 				a.setValue("returnday", r.returnday);
 				a.setValue("team", r.teamid);
 				a.setValue("supervisor", t == null ? null : t.get("manager"));
