@@ -22,7 +22,7 @@ import org.openedit.hittracker.HitTracker;
  * The pre-shift nudge (catalog event preshiftnudge, every 15 min): on a learner's last rest or pause day, from the org's hour
  * (testu_preshift_hour, learner-local) on, a push and an email "Mañana vuelves al turno" when a topic of their post is
  * conviene_repasar or necesita_repaso. One per learner and day: a dailychallengeemail row <user>_<yyyyMMdd>_preshift is saved
- * before sending and covers both. The push goes to every due learner; the email is gated by the Daily Challenge email's mayReceive and an address; off when testu_preshift_nudge is off (independent
+ * before sending and covers both. Push and email are gated by the Daily Challenge email's mayReceive (the same gate as missionNudges; a learner without an address passes it), the email also by an address; off when testu_preshift_nudge is off (independent
  * of the supervisor alerts). The push names no topics; the email does. Answers only, never tutor chat. Copy: docs/copy/preparacion-supervisor.es.md.
  */
 public class PreshiftNudge
@@ -55,10 +55,10 @@ public class PreshiftNudge
 				&& StreakCalc.skipKind(inIn, inToday.plusDays(1)) == null;
 	}
 
-	/** The push goes to every due learner; the email only to one with an address that the Daily Challenge email's mayReceive lets through. */
-	public static boolean emailAllowed(String inEmail, boolean inMayReceive)
+	/** Both the push and the email are gated by the Daily Challenge email's mayReceive (as missionNudges does); the email also needs an address. */
+	public static boolean emailAllowed(String inEmail)
 	{
-		return inMayReceive && inEmail != null && !inEmail.trim().isEmpty();
+		return inEmail != null && !inEmail.trim().isEmpty();
 	}
 
 	/** {title, state label} of the topics of inStates (engine.topicState) required for the learner whose freshness is not al_dia; scope "critical" keeps the critical ones. */
@@ -144,6 +144,10 @@ public class PreshiftNudge
 				{
 					continue;
 				}
+				if (!module.mayReceive(archive, u)) // the org's notification gate, for the push and the email alike
+				{
+					continue;
+				}
 				Object[] loaded = module.loadFor(archive, u);
 				LearningEngine engine = (LearningEngine) loaded[0];
 				List<JSONObject> states = new ArrayList<>();
@@ -152,8 +156,8 @@ public class PreshiftNudge
 					states.add(engine.topicState(t, (LearningEngine.Learner) loaded[2]));
 				}
 				List<String[]> topics = stale(states, fs.scope);
-				boolean mail = emailAllowed(u.get("email"), module.mayReceive(archive, u));
-				if (!topics.isEmpty() && weekly.sendOnce(sent, key, u, zone, now, () -> push(u, now, topics, learnurl, mail)))
+				boolean mail = emailAllowed(u.get("email"));
+				if (!topics.isEmpty() && weekly.sendOnce("preshiftnudge", sent, key, u, zone, now, () -> push(u, now, topics, learnurl, mail)))
 				{
 					n++;
 				}

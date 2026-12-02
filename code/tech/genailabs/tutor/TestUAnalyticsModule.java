@@ -1926,7 +1926,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 
 	/**
 	 * Every current upkeep review/action row of inUsers, sorted (action first, return day ascending with none last, then name):
-	 * user, name, topicid, topicname, upkeep, upkeepreason, freshness, returnday, team (Unidad name; null = no unit), teamid.
+	 * user, name, topicid, topicname, upkeep, upkeepreason, freshness, returnday, away (boolean: resting or paused today), team (Unidad name; null = no unit), teamid.
 	 * The one computation upkeep.json and the supervisor digest share. inFsOut[0] gets the org's Forgetting.Settings (read from
 	 * the first learner's engine, or a fresh engine when there are no learners).
 	 */
@@ -1968,6 +1968,7 @@ public class TestUAnalyticsModule extends TestUBaseModule
 				row.put("upkeepreason", st.get("upkeepreason"));
 				row.put("freshness", st.get("freshness"));
 				row.put("returnday", ret == null ? null : ret.toString());
+				row.put("away", st.get("away"));
 				row.put("team", teamName);
 				row.put("teamid", teamid);
 				rows.add(row);

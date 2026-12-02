@@ -239,7 +239,7 @@ public final class Forgetting
 		Settings s = new Settings();
 		s.margin = intSetting(inSetting, "testu_freshness_margin", 5, 0, 20, s.reasons);
 		s.graceDays = intSetting(inSetting, "testu_readiness_graceday", 2, 0, 14, s.reasons);
-		s.preshiftHour = intSetting(inSetting, "testu_preshift_hour", 18, 0, 23, s.reasons);
+		s.preshiftHour = intSetting(inSetting, "testu_preshift_hour", 18, 8, 19, s.reasons);
 		String t = value(inSetting, "testu_retention_target");
 		if (t != null)
 		{

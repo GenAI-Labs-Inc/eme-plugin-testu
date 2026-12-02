@@ -71,9 +71,8 @@ public class PreshiftNudgeCheck
 		ok("CTA", m[1].contains("Ponerme al día") && m[1].contains("https://x/#/hoy"), "");
 		ok("tutor name from the arg, never hardcoded", m[1].contains("Sully") && !m[1].contains("IRIS"), "");
 		ok("no percentages or counts", !m[1].replaceAll("(?s)<[^>]*>", "").contains("%") && !m[1].matches("(?s).*\\d+ temas.*"), "");
-		ok("email: address and mayReceive -> push + email", PreshiftNudge.emailAllowed("a@x.com", true), "");
-		ok("email: blank or null address -> push only", !PreshiftNudge.emailAllowed(" ", true) && !PreshiftNudge.emailAllowed(null, true), "");
-		ok("email: mayReceive false -> push only", !PreshiftNudge.emailAllowed("a@x.com", false), "");
+		ok("email: an address -> email", PreshiftNudge.emailAllowed("a@x.com"), "");
+		ok("email: blank or null address -> push only", !PreshiftNudge.emailAllowed(" ") && !PreshiftNudge.emailAllowed(null), "");
 		System.out.println(failures == 0 ? "ALL OK" : failures + " FAILED");
 		System.exit(failures == 0 ? 0 : 1);
 	}

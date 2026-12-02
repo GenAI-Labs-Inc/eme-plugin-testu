@@ -125,12 +125,13 @@ public class SupervisorDigest
 		return t.getHour() < HOUR ? null : t.toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE);
 	}
 
-	static String motive(String inReason)
+	/** Same words as the console's attentionReason (admin_attention.dart); inGraceDays = testu_readiness_graceday. */
+	static String motive(String inReason, int inGraceDays)
 	{
 		if ("a".equals(inReason))
 			return "Respuestas incorrectas desde su regreso";
 		if ("b".equals(inReason))
-			return "No hizo el repaso a 2 días de volver";
+			return inGraceDays == 0 ? "No hizo el repaso el día que volvió" : inGraceDays == 1 ? "No hizo el repaso a 1 día de volver" : "No hizo el repaso a " + inGraceDays + " días de volver";
 		if ("c".equals(inReason))
 			return "Respuesta segura pero incorrecta en tema crítico";
 		if ("d".equals(inReason))
@@ -140,11 +141,17 @@ public class SupervisorDigest
 
 	/**
 	 * {subject, html} of the digest for inRows, in the TestU email shell; copy verbatim from the approved prototype
-	 * (docs/prototypes/forgetting/gen_con.py "correo"), singular when one row. inGivenName "" = no name. Spanish only. Pure.
+	 * (docs/prototypes/forgetting/gen_con.py "correo"), singular when one person (rows are counted as people: one learner can have several topics).
+	 * inGivenName "" = no name. Spanish only. Pure.
 	 */
-	public static String[] content(String inGivenName, List<Row> inRows, String inTutor, String inAvatar, String inLink)
+	public static String[] content(String inGivenName, List<Row> inRows, String inTutor, String inAvatar, String inLink, int inGraceDays)
 	{
-		int n = inRows.size();
+		Set<String> people = new HashSet<>();
+		for (Row r : inRows)
+		{
+			people.add(r.user);
+		}
+		int n = people.size();
 		Set<String> units = new LinkedHashSet<>();
 		for (Row r : inRows)
 		{
@@ -169,7 +176,7 @@ public class SupervisorDigest
 			in.append("<div style=\"padding:12px 0;border-top:1px solid #222227\">")
 					.append("<div style=\"" + TestULearningModule.SANS + "font-weight:600;font-size:15px;color:#ECEBE7\">").append(TestULearningModule.esc(String.valueOf(r.name))).append("</div>")
 					.append("<div style=\"" + TestULearningModule.SANS + "font-size:14px;color:#D6D4D0;margin-top:2px\">").append(TestULearningModule.esc(String.valueOf(r.topicname))).append("</div>")
-					.append("<div style=\"" + TestULearningModule.SANS + "font-size:13px;color:#8B8F98;margin-top:2px\">").append(TestULearningModule.esc(motive(r.reason))).append("</div></div>");
+					.append("<div style=\"" + TestULearningModule.SANS + "font-size:13px;color:#8B8F98;margin-top:2px\">").append(TestULearningModule.esc(motive(r.reason, inGraceDays))).append("</div></div>");
 		}
 		in.append("</div>");
 		in.append(WeeklySummaryEmail.button(inLink, "Ver en la consola"));
@@ -236,7 +243,7 @@ public class SupervisorDigest
 		String tutor = persona == null || persona.getName() == null ? "TestU" : persona.getName();
 		Object[] avatar = module.avatarRef(archive, persona, learnurl);
 		String link = weekly.adminUrl(learnurl) + "#/attention?src=email&campaign=upkeepdigest";
-		String[] m = content(TestULearningModule.givenName(inSupervisor.get("firstName")), inRows, tutor, (String) avatar[0], link);
+		String[] m = content(TestULearningModule.givenName(inSupervisor.get("firstName")), inRows, tutor, (String) avatar[0], link, weekly.engine.forgetting().graceDays);
 		return new Object[] {m[0], m[1], link, tutor, avatar[1]};
 	}
 
@@ -267,6 +274,7 @@ public class SupervisorDigest
 		List<Row> rows = actionRows();
 		Searcher alerts = archive.getSearcher("upkeepalert");
 		Set<String> emailed = new HashSet<>();
+		Map<String, Data> alertOf = new HashMap<>(); // the rows saved or found here, so marking emailedat never re-reads one
 		for (Row r : rows)
 		{
 			Data a = (Data) alerts.searchById(r.id);
@@ -288,6 +296,7 @@ public class SupervisorDigest
 			{
 				emailed.add(r.id);
 			}
+			alertOf.put(r.id, a);
 		}
 		int n = 0;
 		for (Map.Entry<String, List<Row>> e : select(rows, emailed).entrySet())
@@ -298,12 +307,12 @@ public class SupervisorDigest
 			{
 				continue;
 			}
-			if (weekly.sendOnce(sent, sup.getId() + "_" + day + "_upkeep", sup, orgzone, now, () -> mail(sup, e.getValue())))
+			if (weekly.sendOnce("upkeepdigest", sent, sup.getId() + "_" + day + "_upkeep", sup, orgzone, now, () -> mail(sup, e.getValue())))
 			{
 				n++;
 				for (Row r : e.getValue())
 				{
-					Data a = (Data) alerts.searchById(r.id);
+					Data a = alertOf.get(r.id);
 					a.setValue("emailedat", new Date());
 					alerts.saveData(a, null);
 				}

@@ -102,14 +102,14 @@ public class WeeklySummaryEmail
 				continue;
 			}
 			Collection perms = module.rolePermissions(archive, u.getId(), rolePerms);
-			if (TestULearningModule.mayReceive(on, only, email, perms, PERMISSION) && sendOnce(sent, key, u, zone, now, () -> learnerMail(u, true)))
+			if (TestULearningModule.mayReceive(on, only, email, perms, PERMISSION) && sendOnce("weeklysummaryemail", sent, key, u, zone, now, () -> learnerMail(u, true)))
 			{
 				n++;
 			}
 			if (TestULearningModule.mayReceive(on, only, email, perms, ADMIN_PERMISSION))
 			{
 				Set<String> scope = adminScope(u.getId(), perms);
-				if (scope != null && sendOnce(sent, key + "admin", u, zone, now, () -> adminMail(u, scope)))
+				if (scope != null && sendOnce("weeklysummaryemail", sent, key + "admin", u, zone, now, () -> adminMail(u, scope)))
 				{
 					n++;
 				}
@@ -123,8 +123,8 @@ public class WeeklySummaryEmail
 		Object[] build() throws Exception;
 	}
 
-	/** Sends inMail to u unless the row inKey exists; the row is saved first, so a failure (status failed) is never retried. */
-	boolean sendOnce(Searcher inSent, String inKey, Data u, ZoneId inZone, Instant inNow, Mail inMail)
+	/** Sends inMail to u unless the row inKey exists; the row is saved first, so a failure (status failed) is never retried. inJob names the caller in the failure log. */
+	boolean sendOnce(String inJob, Searcher inSent, String inKey, Data u, ZoneId inZone, Instant inNow, Mail inMail)
 	{
 		if (inSent.searchById(inKey) != null)
 		{
@@ -149,7 +149,7 @@ public class WeeklySummaryEmail
 		}
 		catch (Exception e)
 		{
-			log.error("testu weeklysummaryemail " + inKey, e);
+			log.error("testu " + inJob + " " + inKey, e);
 			row.setValue("status", "failed");
 			inSent.saveData(row, null);
 			return false;

@@ -255,7 +255,7 @@ try:
     ok("upkeep.json admin: ok, settings {alerts, scope, graceday}", r[0] == 200 and r[1].get("ok") and set(r[1].get("settings", {})) == {"alerts", "scope", "graceday"}, r)
     ok("upkeep.json row: action/a with returnday today", mine and mine[0]["upkeep"] == "action" and mine[0]["upkeepreason"] == "a" and mine[0]["returnday"] == TODAY.isoformat(), mine)
     ok("upkeep.json rows: exactly the documented keys (no chat content)",
-       all(set(x) == {"user", "name", "topicid", "topicname", "upkeep", "upkeepreason", "freshness", "returnday", "team", "teamid"} for x in rows), rows[:3])
+       all(set(x) == {"user", "name", "topicid", "topicname", "upkeep", "upkeepreason", "freshness", "returnday", "away", "team", "teamid"} for x in rows), rows[:3])
     ok("upkeep.json rows: only review/action, action first",
        all(x["upkeep"] in ("review", "action") for x in rows) and [x["upkeep"] for x in rows] == sorted((x["upkeep"] for x in rows), key=lambda u: u != "action"), [x["upkeep"] for x in rows])
     ok("upkeep.json: every row has a team key; notify is email|console; emailedtoday and unitsnomanager are numbers",
@@ -276,10 +276,10 @@ try:
        is_num(g.get("unitsnomanager")) and all(set(t) == {"id", "title", "required", "critical"} for t in g.get("topics", []))
        and any(t["id"] == T and t["required"] is True for t in g.get("topics", [])), g.get("topics", [])[:3])
     others = [t["id"] for t in g.get("topics", []) if t["id"] != T]
-    r = policy(admin, {"alerts": "confirmed", "graceday": "3", "scope": "critical", "notify": "console", "preshift": "off", "preshifthour": "7",
+    r = policy(admin, {"alerts": "confirmed", "graceday": "3", "scope": "critical", "notify": "console", "preshift": "off", "preshifthour": "9",
                        "retentiontarget": "0.8", "margin": "8", "critical": T})
     ok("readinesspolicy POST: answers the saved policy", r[0] == 200 and isinstance(r[1], dict) and (r[1].get("alerts"), r[1].get("graceday"), r[1].get("scope"), r[1].get("notify"), r[1].get("preshift"),
-       r[1].get("preshifthour"), r[1].get("retentiontarget"), r[1].get("margin")) == ("confirmed", 3, "critical", "console", False, 7, 0.8, 8), r)
+       r[1].get("preshifthour"), r[1].get("retentiontarget"), r[1].get("margin")) == ("confirmed", 3, "critical", "console", False, 9, 0.8, 8), r)
     g = policy(admin)[1]
     ok("readinesspolicy POST persisted: GET agrees, critical = exactly the posted topic",
        g.get("alerts") == "confirmed" and g.get("margin") == 8 and [t["id"] for t in g["topics"] if t["critical"]] == [T], g)
@@ -289,7 +289,7 @@ try:
     ok("readinesspolicy POST of a subset keeps the rest (settings and the critical set)",
        r[0] == 200 and g.get("margin") == 6 and g.get("alerts") == "confirmed" and [t["id"] for t in g["topics"] if t["critical"]] == [T], r)
     for name, form in (("retentiontarget=0.5", {"retentiontarget": "0.5"}), ("alerts=bogus", {"alerts": "bogus"}), ("graceday=15", {"graceday": "15"}),
-                       ("notify=sms", {"notify": "sms"}), ("preshift=maybe", {"preshift": "maybe"}), ("preshifthour=24", {"preshifthour": "24"}),
+                       ("notify=sms", {"notify": "sms"}), ("preshift=maybe", {"preshift": "maybe"}), ("preshifthour=24", {"preshifthour": "24"}), ("preshifthour=7", {"preshifthour": "7"}), ("preshifthour=20", {"preshifthour": "20"}),
                        ("margin=abc", {"margin": "abc"}), ("unknown critical topic", {"critical": "no-such-topic"}), ("good margin + bad target saves nothing", {"margin": "9", "retentiontarget": "0.5"})):
         r = policy(admin, form)
         ok(f"readinesspolicy POST {name} -> 400 with a reason", r[0] == 400 and isinstance(r[1], dict) and r[1].get("ok") is False and r[1].get("error"), r)
@@ -299,6 +299,8 @@ try:
     ok("readinesspolicy POST critical= clears the critical set", r[0] == 200 and not any(t["critical"] for t in r[1]["topics"]), r)
     r = policy(admin, {"critical": ",".join(others[:2] + [T])})
     ok("readinesspolicy POST critical=list replaces the set", r[0] == 200 and sorted(t["id"] for t in r[1]["topics"] if t["critical"]) == sorted(others[:2] + [T]), r)
+    r = policy(admin, {"critical": T + ","})
+    ok("readinesspolicy POST critical=a, (trailing comma) is fine", r[0] == 200 and [t["id"] for t in r[1]["topics"] if t["critical"]] == [T], r)
     r = policy(admin, {"critical": T})
     ok("readinesspolicy POST critical shrinks the set (others set false)", r[0] == 200 and [t["id"] for t in r[1]["topics"] if t["critical"]] == [T], r)
     r = policy(me, {"margin": "1"})

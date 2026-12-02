@@ -82,7 +82,7 @@ public class SupervisorDigestCheck
 			x.team = "Mantenimiento";
 			x.name = "Operador " + x.user.toUpperCase();
 		}
-		String[] m = SupervisorDigest.content("Rosa", three, "IRIS", null, "https://x/admin/#/attention");
+		String[] m = SupervisorDigest.content("Rosa", three, "IRIS", null, "https://x/admin/#/attention", 2);
 		ok("subject plural", "3 personas de Mantenimiento requieren acción".equals(m[0]), m[0]);
 		ok("heading plural", m[1].contains("3 personas requieren acción hoy"), "");
 		ok("greeting", m[1].contains("Hola, Rosa:"), "");
@@ -91,13 +91,29 @@ public class SupervisorDigestCheck
 		ok("closing and tutor name from the arg", m[1].contains("Una conversación corta suele bastar. IRIS ya les preparó el repaso.") && m[1].contains("PREPARACIÓN DEL EQUIPO"), "");
 		ok("footer", m[1].contains("Recibes este correo porque eres responsable de la Unidad Mantenimiento en TestU. Solo incluye respuestas, nunca conversaciones con IRIS. Tu empresa lo activa en Consola › Preparación."), "");
 		ok("reason copy per row", m[1].contains("Respuesta segura pero incorrecta en tema crítico") && m[1].contains("No hizo el repaso a 2 días de volver") && m[1].contains("Respuestas incorrectas desde su regreso"), "");
-		String[] one = SupervisorDigest.content("", List.of(three.get(0)), "Sully", null, "https://x");
+		String[] one = SupervisorDigest.content("", List.of(three.get(0)), "Sully", null, "https://x", 2);
 		ok("subject singular", "1 persona de Mantenimiento requiere acción".equals(one[0]), one[0]);
 		ok("heading singular", one[1].contains("1 persona requiere acción hoy"), "");
 		ok("body singular", one[1].contains("Esta persona de tu Unidad volvió de su descanso y sus respuestas muestran que olvidó algo importante, o no hizo su repaso."), "");
 		ok("no name -> plain greeting", one[1].contains("Hola:") && !one[1].contains("Hola, "), "");
 		ok("tutor name is never hardcoded", one[1].contains("Sully") && !one[1].contains("IRIS"), "");
 		ok("footer follows the tutor name", one[1].contains("nunca conversaciones con Sully"), "");
+
+		// people, not rows: one learner with two action topics is 1 persona
+		Row anaT2 = row("ana", "t9", "2026-11-26", "a");
+		anaT2.team = "Mantenimiento";
+		anaT2.name = "Operador ANA";
+		String[] two = SupervisorDigest.content("Rosa", List.of(three.get(0), anaT2), "IRIS", null, "https://x", 2);
+		ok("one person, two topics: subject singular", "1 persona de Mantenimiento requiere acción".equals(two[0]), two[0]);
+		ok("one person, two topics: heading singular", two[1].contains("1 persona requiere acción hoy") && !two[1].contains("2 personas"), "");
+		ok("one person, two topics: both topics listed", two[1].contains(">t1<") && two[1].contains(">t9<"), "");
+		ok("one person, two topics: singular body", two[1].contains("Esta persona de tu Unidad volvió"), "");
+
+		// the days in the "b" motive follow the org's grace days (console wording: 0 / 1 / n)
+		Row b = row("ana", "t1", "2026-11-26", "b");
+		ok("grace 0", SupervisorDigest.content("", List.of(b), "IRIS", null, "https://x", 0)[1].contains("No hizo el repaso el día que volvió"), "");
+		ok("grace 1", SupervisorDigest.content("", List.of(b), "IRIS", null, "https://x", 1)[1].contains("No hizo el repaso a 1 día de volver"), "");
+		ok("grace 5", SupervisorDigest.content("", List.of(b), "IRIS", null, "https://x", 5)[1].contains("No hizo el repaso a 5 días de volver") && !SupervisorDigest.content("", List.of(b), "IRIS", null, "https://x", 5)[1].contains("2 días"), "");
 
 		if (args.length > 0)
 		{

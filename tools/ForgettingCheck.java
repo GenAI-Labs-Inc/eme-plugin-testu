@@ -201,6 +201,18 @@ public class ForgettingCheck
 		Forgetting.Settings s8 = Forgetting.settings(cfg::get);
 		ok("settings: grace 14, target 0.9, nudge false", s8.graceDays == 14 && s8.target == 0.9 && !s8.preshift, "");
 
+		// preshift hour: 8-19 only (quiet hours), anything else -> default 18 with a reason
+		for (String h : new String[] {"7", "20", "0", "23"})
+		{
+			Forgetting.Settings ph = Forgetting.settings(id -> "testu_preshift_hour".equals(id) ? h : null);
+			ok("preshift hour " + h + " -> 18 + reason", ph.preshiftHour == 18 && ph.reasons.contains("testu_preshift_hour_invalid"), ph.reasons);
+		}
+		for (int h : new int[] {8, 19})
+		{
+			Forgetting.Settings ph = Forgetting.settings(id -> "testu_preshift_hour".equals(id) ? "" + h : null);
+			ok("preshift hour " + h + " ok", ph.preshiftHour == h && ph.reasons.isEmpty(), ph.reasons);
+		}
+
 		// unitsWithoutManager: distinct enabled teams in the action rows with no manager; unknown/missing ids are skipped
 		Map<String, org.openedit.Data> teams = new HashMap<>();
 		teams.put("t1", team("t1", "Uno", "u1", "true"));

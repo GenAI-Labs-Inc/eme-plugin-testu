@@ -3404,6 +3404,7 @@ public class TestULearningModule extends TestUBaseModule
 		int min = LearningEngine.sizeSetting(engine.setting("testu_catchup_mindays"), 5, 1, 60);
 		java.time.LocalDate ret = Forgetting.returnDay(sout, sin, min);
 		boolean shiftTomorrow = Forgetting.shiftStartsTomorrow(sin);
+		boolean away = StreakCalc.skipKind(sin, today) != null; // on a rest, shift-rest or pause day right now (a null return day only means no recent return)
 		Date start = ret == null ? null : Date.from(ret.atStartOfDay(zone).toInstant());
 		boolean catchupFinished = ret != null && catchupFinished(archive, l.userid, Forgetting.awayStart(sout, sin, min), l.attempts); // a catch-up done during the break counts
 		for (LearningEngine.Topic t : c.topics.values())
@@ -3416,6 +3417,7 @@ public class TestULearningModule extends TestUBaseModule
 			String[] u = Forgetting.upkeep(Forgetting.facts(st, LearningEngine.ids(t.questions), l, start, catchupFinished), ret, today, shiftTomorrow, inSettings);
 			st.put("upkeep", u == null ? null : u[0]);
 			st.put("upkeepreason", u == null ? null : u[1]);
+			st.put("away", away);
 		}
 		return ret;
 	}
@@ -3853,7 +3855,7 @@ public class TestULearningModule extends TestUBaseModule
 	 * topics:[{id, title, required, critical}]}. POST takes alerts, graceday, scope, notify, preshift (on|off|true|false), preshifthour,
 	 * retentiontarget (0.70-0.95), margin, each optional (blank/absent = kept), checked by the Forgetting.settings parsers, and critical =
 	 * comma-separated topic ids that REPLACE the set of entitytopic.critical ("" = none). Invalid -> 400 {error: testu_<setting>_invalid
-	 * | bad_critical}, nothing saved.
+	 * | bad_critical}, nothing saved. preshifthour is 8-19 (quiet hours: the push never fires at night).
 	 */
 	public void readinessPolicy(WebPageRequest inReq)
 	{
@@ -3894,6 +3896,10 @@ public class TestULearningModule extends TestUBaseModule
 			java.util.Set<String> ids = new java.util.HashSet<>();
 			for (String t : critical == null || critical.trim().isEmpty() ? new String[0] : critical.split(",", -1))
 			{
+				if (t.trim().isEmpty()) // "a,b," is not a bad id
+				{
+					continue;
+				}
 				if (archive.getData("entitytopic", t.trim()) == null)
 				{
 					fail(inReq, 400, "bad_critical");
