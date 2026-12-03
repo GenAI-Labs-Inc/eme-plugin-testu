@@ -196,7 +196,7 @@ public class PreshiftNudge
 		String tutor = persona == null || persona.getName() == null ? "TestU" : persona.getName();
 		Object[] avatar = module.avatarRef(archive, persona, inLearnurl);
 		// only the fragment carries the one-use sign-in token, like the Daily Challenge email
-		String link = inLearnurl + "#/hoy?src=email&campaign=preshift&login=" + org.entermediadb.asset.modules.AdminModule.createLoginLink(archive.getSearcherManager(), u.getId());
+		String link = inLearnurl + "#/hoy?src=email&campaign=preshift" + TestULearningModule.signInParams(archive, u);
 		String[] m = content(TestULearningModule.givenName(u.get("firstName")), inTopics, tutor, (String) avatar[0], link);
 		return new Object[] {m[0], m[1], link, tutor, avatar[1]};
 	}

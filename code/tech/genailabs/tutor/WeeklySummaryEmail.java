@@ -267,7 +267,7 @@ public class WeeklySummaryEmail
 		Data persona = TestULearningModule.persona(archive);
 		String tutor = persona == null || persona.getName() == null ? "TestU" : persona.getName();
 		String link = learnurl + "#/?src=email&campaign=weeklysummary"
-				+ (inSignIn ? "&login=" + org.entermediadb.asset.modules.AdminModule.createLoginLink(archive.getSearcherManager(), u.getId()) : "");
+				+ (inSignIn ? TestULearningModule.signInParams(archive, u) : "");
 		Object[] avatar = module.avatarRef(archive, persona, learnurl);
 		LearnerWeek w = learnerWeek(u);
 		String[] m = learnerContent(english(u, persona), w, tutor, (String) avatar[0], link);
