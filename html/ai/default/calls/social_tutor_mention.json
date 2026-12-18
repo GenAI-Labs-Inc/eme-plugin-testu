@@ -31,7 +31,7 @@ ${thread}")
 		},
 		{ "role": "user", "content": #jesc("${comment}") }
 	],
-	"chat_template_kwargs": { "enable_thinking": false },
+	"reasoning_effort": "none",
 	"max_tokens": 300,
 	"response_format": {
 		"type": "json_schema",
