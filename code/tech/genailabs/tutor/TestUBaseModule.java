@@ -1,5 +1,9 @@
 package tech.genailabs.tutor;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Collection;
 import java.util.Date;
 import java.util.Map;
@@ -198,6 +202,29 @@ public class TestUBaseModule extends BaseMediaModule
 			return (String) obj;
 		}
 		return JSONValue.toJSONString(obj);
+	}
+
+	/**
+	 * Under originals/ (user data, not served, not in git), named by a hash so no id reaches the
+	 * filesystem.
+	 */
+	protected File avatarFile(MediaArchive inArchive, String inUserId)
+	{
+		String path = "/WEB-INF/data/" + inArchive.getCatalogId() + "/originals/testu/avatars/" + md5(inUserId) + ".txt";
+		return new File(inArchive.getPageManager().getRepository().getStub(path).getAbsolutePath());
+	}
+
+	/** Content hash of the stored photo, or null when there is none. */
+	protected String avatarVersion(File inFile)
+	{
+		try
+		{
+			return inFile.isFile() ? md5(Files.readString(inFile.toPath(), StandardCharsets.US_ASCII)).substring(0, 12) : null;
+		}
+		catch (IOException e)
+		{
+			return null;
+		}
 	}
 
 	protected String md5(String s)

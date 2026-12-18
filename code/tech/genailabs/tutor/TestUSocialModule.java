@@ -655,6 +655,12 @@ public class TestUSocialModule extends TestUBaseModule
 			String n = ((fn != null ? fn : "") + " " + (ln != null ? ln : "")).trim();
 			return !n.isEmpty() ? n : uid;
 		};
+		// The commenter's photo, when they have one: the URL carries the content hash so caches refresh on change.
+		Map<String, String> avatarCache = new HashMap<>();
+		java.util.function.Function<String, String> avatarOf = uid -> TUTOR.equals(uid) ? null : avatarCache.computeIfAbsent(uid, k -> {
+			String v = avatarVersion(avatarFile(archive, k));
+			return v == null ? "" : "services/testu/personas/avatar.json?user=" + java.net.URLEncoder.encode(k, StandardCharsets.UTF_8) + "&v=" + v;
+		});
 		java.util.function.Function<String, String> roleOf = uid -> roleCache.computeIfAbsent(uid, k -> {
 			if (TUTOR.equals(k))
 				return TUTOR;
@@ -717,6 +723,8 @@ public class TestUSocialModule extends TestUBaseModule
 					c.put("userId", uid);
 					c.put("name", nameOf.apply(uid));
 					c.put("role", roleOf.apply(uid));
+					String av = avatarOf.apply(uid);
+					c.put("avatar", av == null || av.isEmpty() ? null : av);
 					Date d = DateStorageUtil.getStorageUtil().parseFromObject(m.getValue("date"));
 					c.put("date", d != null ? isoFormat.format(d) : null);
 					c.put("text", m.get("message") != null ? m.get("message") : "");

@@ -175,8 +175,11 @@ public class TestUUserModule extends TestUBaseModule
 			fail(inReq, 401, "not signed in");
 			return;
 		}
-		File file = avatarFile(getMediaArchive(inReq), user.getId());
 		boolean post = inReq.getRequest() != null && "POST".equalsIgnoreCase(inReq.getRequest().getMethod());
+		// GET user=<id>: a colleague's photo beside their comments (signed-in readers only; the
+		// thread already shows their name). Writes stay on the caller's own photo.
+		String other = post ? null : inReq.getRequestParameter("user");
+		File file = avatarFile(getMediaArchive(inReq), other != null && !other.isEmpty() ? other : user.getId());
 		try
 		{
 			if (post && "true".equals(inReq.getRequestParameter("clear")))
@@ -235,28 +238,6 @@ public class TestUUserModule extends TestUBaseModule
 	private static final int AVATAR_MAX_CHARS = 1_000_000;
 	private static final Pattern AVATAR_PREFIX = Pattern.compile("^data:image/(png|jpeg|webp);base64,$");
 
-	/**
-	 * Under originals/ (user data, not served, not in git), named by a hash so no id reaches the
-	 * filesystem.
-	 */
-	protected File avatarFile(MediaArchive inArchive, String inUserId)
-	{
-		String path = "/WEB-INF/data/" + inArchive.getCatalogId() + "/originals/testu/avatars/" + md5(inUserId) + ".txt";
-		return new File(inArchive.getPageManager().getRepository().getStub(path).getAbsolutePath());
-	}
-
-	/** Content hash of the stored photo, or null when there is none. */
-	protected String avatarVersion(File inFile)
-	{
-		try
-		{
-			return inFile.isFile() ? md5(Files.readString(inFile.toPath(), StandardCharsets.US_ASCII)).substring(0, 12) : null;
-		}
-		catch (IOException e)
-		{
-			return null;
-		}
-	}
 
 	public void loadUsers(WebPageRequest inReq)
 	{
