@@ -28,7 +28,7 @@ ${facts}") },
 Question: ${question}") }
 	],
 	"max_tokens": 1024,
-	"chat_template_kwargs": { "enable_thinking": false },
+	"reasoning_effort": "none",
 	"response_format": { "type": "json_schema", "json_schema": { "name": "analyst", "strict": true, "schema": {
 		"type": "object", "properties": {
 			"answer": { "type": "string" },

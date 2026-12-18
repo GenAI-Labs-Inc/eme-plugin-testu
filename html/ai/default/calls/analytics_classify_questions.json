@@ -7,7 +7,7 @@ topiclabel: the subject of the question in at most 5 words, in the language of t
 		{ "role": "user", "content": #jesc("Questions (JSON): ${questions}") }
 	],
 	"max_tokens": 2048,
-	"chat_template_kwargs": { "enable_thinking": false },
+	"reasoning_effort": "none",
 	"response_format": { "type": "json_schema", "json_schema": { "name": "classification", "strict": true, "schema": {
 		"type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": {
 			"id": { "type": "string" }, "theme": { "type": "string" }, "topiclabel": { "type": "string" } },

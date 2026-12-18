@@ -6,12 +6,14 @@
 ##
 ## Lesson content, question and answer context go into ONE system message: as 73
 ## assistant turns in a row the 27B Qwen on llamat lost the thread (2026-09-03).
-## Speed (2026-09-14): enable_thinking false + max_tokens took a reply from ~10 s to ~2 s on
-## llamat; thinking spent ~800 tokens before a 60-word answer. Keep the rules above the
+## Speed (2026-09-14): thinking off + max_tokens took a reply from ~10 s to ~2 s on
+## llamat; thinking spent ~800 tokens before a 60-word answer. Thinking off is
+## reasoning_effort "none" since 2026-12-18: llamat's new template rejects enable_thinking.
+## Keep the rules above the
 ## lesson: the unchanged prefix is reused from llama.cpp's prompt cache.
 ## One copy for every provider (2026-09-21): ai/llama and ai/openai fall back here, and
-## OpenAiConnection.stripLlamaExtensions() turns chat_template_kwargs into reasoning_effort
-## for non-llama.cpp servers. max_tokens 2000 covers gpt-oss reasoning; rule 1 caps the reply.
+## OpenAiConnection.stripLlamaExtensions() turns "none" into "low" for non-llama.cpp
+## servers (gpt-oss has no "none"). max_tokens 2000 covers gpt-oss reasoning; rule 1 caps the reply.
 ## Voice variant ($voice, from the app's context_voice=true): the schema gains a second field
 ## "spoken", said aloud by speak.json; "message" stays the written reply (bubble, quote, boxes).
 ## Voice also gains "end" (2026-09-22): true on a refusal or closing, the app leaves voice mode.
@@ -132,7 +134,7 @@ ${actionsblock}")
 	],
 	"temperature": ${tutortemp},
 	"max_tokens": 2000,
-	"chat_template_kwargs": { "enable_thinking": false },
+	"reasoning_effort": "none",
 	"response_format": {
 		"type": "json_schema",
 		"json_schema": {
