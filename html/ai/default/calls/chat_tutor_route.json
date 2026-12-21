@@ -1,0 +1,18 @@
+## IRIS tab document routing (2026-12-21): the keyword search and the embedding server both miss the
+## policy a scenario question is about ("me piden entrar a una zona no bloqueada, ¿me puedo negar?" ->
+## Política del Derecho a Decir NO). The titles say what each document covers: one fast pass picks up to
+## three, AdaptiveTutorialUserCommentSkill.routeDocuments searches their pages first. Any failure = no routing.
+{
+	"model": "${model}",
+	"messages": [
+		{ "role": "system", "content": #jesc("You are a router. From the numbered list of company documents, pick the 1 to 3 most likely to answer the worker's message, most likely first. Judge by the underlying issue, not only the literal words (a relative's company selling to us is a conflict of interest). An empty list when the message is small talk, asks which documents exist, or no document fits.
+${routetitles}") },
+		{ "role": "user", "content": #jesc("${routequery}") }
+	],
+	"temperature": 0,
+	"max_tokens": 60,
+	"reasoning_effort": "none",
+	"response_format": { "type": "json_schema", "json_schema": { "name": "route", "strict": true, "schema": {
+		"type": "object", "properties": { "docs": { "type": "array", "maxItems": 3, "items": { "type": "integer" } } },
+		"required": ["docs"], "additionalProperties": false } } }
+}
