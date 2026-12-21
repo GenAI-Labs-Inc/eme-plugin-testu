@@ -2789,6 +2789,21 @@ public class TestULearningModule extends TestUBaseModule
 	}
 
 	/** The learner web app's address, with a trailing slash: catalog setting testu_learnurl, else siteroot + /site/learn/; null when neither. */
+	/**
+	 * "&login=TOKEN&loginemail=EMAIL" for an emailed link: the app redeems it at token.json grant_type=otp (code=TOKEN)
+	 * together with its new device key. Upstream's link token: one use, one hour. "" when u has no email.
+	 */
+	static String signInParams(MediaArchive archive, Data u)
+	{
+		String email = u.get("email");
+		if (email == null || email.isEmpty())
+		{
+			return "";
+		}
+		String token = archive.getUserManager().createNewTempLoginLink(u.getId(), email, u.get("firstName"), u.get("lastName"), u.get("screenname"));
+		return "&login=" + token + "&loginemail=" + java.net.URLEncoder.encode(email, java.nio.charset.StandardCharsets.UTF_8);
+	}
+
 	static String learnUrl(MediaArchive archive)
 	{
 		String url = archive.getCatalogSettingValue("testu_learnurl");
@@ -2850,7 +2865,7 @@ public class TestULearningModule extends TestUBaseModule
 		// The challenge days are org-local (LearningEngine.challengeDate), so the streak is counted on the org's calendar.
 		int[] recent = recentChallenges(engine, archive, u.getId(), LearningEngine.challengeDate(new Date(), orgzone), null);
 		// Only the link's fragment carries the token: a fragment never reaches a server log or a Referer header.
-		String link = inLearnurl + "#/desafio?src=email&campaign=dailychallenge&login=" + org.entermediadb.asset.modules.AdminModule.createLoginLink(archive.getSearcherManager(), u.getId());
+		String link = inLearnurl + "#/desafio?src=email&campaign=dailychallenge" + signInParams(archive, u);
 		Object[] avatar = avatarRef(archive, persona, inLearnurl);
 		String missionLine = null;
 		try
