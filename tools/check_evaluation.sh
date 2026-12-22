@@ -384,6 +384,13 @@ try:
     r = start()
     ok("start while locked -> 409", r[0] == 409 and r[1]["reason"] == "learn_incomplete", r)
 
+    # ---- answers gate (Minsur 2026-12-21): Learn is incomplete here, so 100% of the topic's questions is still ahead
+    blueprint(unlockmode="percent", unlockvalue="100")
+    st, e = ev()
+    ok("answers gate: locked answers_needed with the remaining count only", e["status"] == "locked" and e["reason"] == "answers_needed" and e["answersneeded"] > 0 and e["canstart"] is False, e)
+    r = start()
+    ok("answers gate: start while locked -> 409 answers_needed", r[0] == 409 and r[1]["reason"] == "answers_needed", r)
+
     # ---- empty pool: a reserved-strategy blueprint on a topic with no reserved questions
     blueprint(strategy="reserved", requirelearncomplete="false")
     r = start()
@@ -416,7 +423,7 @@ try:
     for field, value, status, err in (("maxquestions", "0", 400, "bad_maxquestions"), ("maxquestions", "x", 400, "bad_maxquestions"), ("passpercent", "101", 400, "bad_passpercent"),
                                       ("strategy", "common", 400, "bad_strategy"), ("difficultymix", "odd", 400, "bad_difficultymix"), ("timerminutes", "481", 400, "bad_timerminutes"),
                                       ("retakewaithours", "-1", 400, "bad_retakewaithours"), ("excludedsections", "nope", 400, "bad_excludedsections"), ("excludedsections", '["nope"]', 400, "unknown_section"),
-                                      ("active", "maybe", 400, "bad_active")):
+                                      ("active", "maybe", 400, "bad_active"), ("unlockmode", "weekly", 400, "bad_unlockmode"), ("unlockvalue", "5", 400, "bad_unlockvalue")):
         r = save(**{field: value})
         ok(f"blueprint save: {field}={value} -> {status} {err}", r[0] == status and r[1]["error"] == err, r)
     r = save(expected="999")
@@ -449,6 +456,18 @@ try:
     ok("start: no item from the excluded subtopic", st == 200 and all(i["sectionid"] != sec for i in s5["items"]), [i["sectionid"] for i in s5["items"]])
     delete_rows("evaluationattempt", es_ids("evaluationattempt", {"term": {"user": USER}}))
     refresh()
+    for mode, value, bad in (("percent", "101", True), ("count", "0", True), ("count", "20", False)):
+        r = save(excludedsections=json.dumps([sec]), minpersubtopic="1", maxquestions=maxq, unlockmode=mode, unlockvalue=value)
+        if bad:
+            ok(f"blueprint save: unlockmode {mode} {value} -> 400 bad_unlockvalue", r[0] == 400 and r[1]["error"] == "bad_unlockvalue", r)
+        else:
+            ok("blueprint save: unlockmode count 20 round-trips as v+1", r[0] == 200 and r[1]["topic"]["version"] == VERSION[0] + 1 and r[1]["topic"]["unlockmode"] == "count" and r[1]["topic"]["unlockvalue"] == 20, r)
+            VERSION[0] += 1
+            BP.append(f"{T}_v{VERSION[0]}")
+    r = save(excludedsections=json.dumps([sec]), minpersubtopic="1", maxquestions=maxq)
+    ok("blueprint save: gate back to none as v+1", r[0] == 200 and r[1]["topic"]["unlockmode"] == "none" and r[1]["topic"]["unlockvalue"] == 0, r)
+    VERSION[0] += 1
+    BP.append(f"{T}_v{VERSION[0]}")
 
     # ---- profile row + analytics
     put_row("jobrole", "echeck-role", {"name": "Echeck Role"})
