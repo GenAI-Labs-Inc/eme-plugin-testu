@@ -3,7 +3,7 @@
 # array and startevaluation's 409 valid_until refusal, against a local eMe as cert.check@testu.local. LOCAL ONLY. Header
 # (guards, session, call, ok, must, login, es_ids, delete_rows, refresh, put_row, es_doc, usersave, make_user, audits,
 # blueprint, wipe_user_rows) copied verbatim from check_evaluation.sh, adapted to a single fixed topic/user.
-# Usage: EME_USER=... EME_PASSWORD=... plugins/testu/tools/check_certification.sh   (from the server root)
+# Usage: [EME_USER=<local admin email>] plugins/testu/tools/check_certification.sh   (from the server root)
 set -eu
 exec python3 - "$@" <<'PY'
 import json, os, secrets, sys, urllib.error, urllib.request
@@ -15,8 +15,7 @@ ES = os.environ.get("ES", "http://localhost:9200/site_catalog")
 for u in (B, ES):
     if urlparse(u).hostname not in ("localhost", "127.0.0.1"):
         sys.exit(f"refusing non-local host: {u}")
-if not os.environ.get("EME_USER") or not os.environ.get("EME_PASSWORD"):
-    sys.exit("set EME_USER and EME_PASSWORD (a local admin)")
+os.environ.setdefault("EME_USER", "admin.check@testu.local")  # a local administrator signed in by code
 FAILS = []
 
 
@@ -54,15 +53,23 @@ def must(what, res):
     return res[1]
 
 
-def login(user, password):
+def login(user, password=None):
+    """Code sign-in (upstream key sign-in has no passwords; password is ignored): request a code, read it from the local
+    index, redeem it on login.json for a cookie session."""
     op = session()
-    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "password": password})
+    st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
+    if st != 200 or body.get("response", {}).get("status") != "ok":
+        raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
+    st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
+    code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
+    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "templogincode": code})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user} failed: {st} {body}")
     return op
 
 
-admin = login(os.environ["EME_USER"], os.environ["EME_PASSWORD"])
+admin = login(os.environ["EME_USER"], None)
 es = session()
 
 

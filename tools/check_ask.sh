@@ -2,7 +2,7 @@
 # Analytics v1: the IRIS analyst endpoint -- fact sheet shape, then a grounded ask with verified citations.
 set -eu
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); trap 'rm -f "$J"' EXIT
-curl -sf -c "$J" -o /dev/null "$B/services/authentication/login.json" -H 'Content-Type: application/json' -d '{"id":"admin","password":"admin"}'
+. "$(dirname "$0")/eme_login.sh"; eme_login "$J" "${EME_USER:-admin.check@testu.local}"
 curl -sf -b "$J" -X POST "$B/services/testu/analytics/ask.json" -d debug=facts -d screen=overview > /tmp/facts.json
 curl -sf -b "$J" "$B/services/testu/analytics/overview.json" > /tmp/overview.json
 python3 -c "import json;f=json.load(open('/tmp/facts.json'))['facts'];assert len(f)>=10 and all(k in f[0] for k in ('id','label','value','view'));assert all(x['filters'].keys()>={'from','to'} and 'period' not in x['filters'] for x in f);assert '\"query\"' not in json.dumps(f);print('ok: facts',len(f),'window',f[0]['filters']['from'],f[0]['filters']['to'])"

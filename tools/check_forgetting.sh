@@ -10,8 +10,8 @@
 # Every row it writes (the learner's tutoranswer, dailychallengeset, learningsession, tutormastery, tutordaily, streakprotector,
 # learnerbadge..., topicrequirement fcheck-r1) is deleted at the end; every catalog setting it touches is put back as it was (a missing row
 # is deleted again); both test users are left disabled, with a fresh random password each run.
-# Admin credentials are required: EME_USER / EME_PASSWORD (no default).
-# Usage: EME_USER=... EME_PASSWORD=... plugins/testu/tools/check_forgetting.sh   (from the server root; EME_BASE / ES override the local URLs)
+# Admin: EME_USER (default admin.check@testu.local), signed in by code read from the local index.
+# Usage: [EME_USER=<local admin email>] plugins/testu/tools/check_forgetting.sh   (from the server root; EME_BASE / ES override the local URLs)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CP="$ROOT/build:$(find "$ROOT/plugins/system/lib" "$ROOT/plugins/finder/lib" "$ROOT/plugins/community/lib" "$ROOT/tomcat/lib" -type f -name '*.jar' | tr '\n' ':')"
@@ -26,8 +26,7 @@ ES = os.environ.get("ES", "http://localhost:9200/site_catalog")
 for u in (B, ES):
     if urlparse(u).hostname not in ("localhost", "127.0.0.1"):
         sys.exit(f"refusing non-local host: {u}")
-if not os.environ.get("EME_USER") or not os.environ.get("EME_PASSWORD"):
-    sys.exit("set EME_USER and EME_PASSWORD (a local admin) to run the server checks")
+os.environ.setdefault("EME_USER", "admin.check@testu.local")  # a local administrator signed in by code
 USER, PASSWORD = "forget.check@testu.local", "Fc9-" + secrets.token_urlsafe(24)  # per run, never reused
 MGR, MGR_PASSWORD = "forget.mgr@testu.local", "Fm9-" + secrets.token_urlsafe(24)
 JOBROLE, REQ = "fcheck", "fcheck-r1"
@@ -72,15 +71,23 @@ def must(what, res):
     return res[1]
 
 
-def login(user, password):
+def login(user, password=None):
+    """Code sign-in (upstream key sign-in has no passwords; password is ignored): request a code, read it from the local
+    index, redeem it on login.json for a cookie session."""
     op = session()
-    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "password": password})
+    st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
+    if st != 200 or body.get("response", {}).get("status") != "ok":
+        raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
+    st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
+    code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
+    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "templogincode": code})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user} failed: {st} {body}")
     return op
 
 
-admin = login(os.environ["EME_USER"], os.environ["EME_PASSWORD"])
+admin = login(os.environ["EME_USER"], None)
 es = session()
 NOW = datetime.datetime.now(UTC)
 TODAY = NOW.date()  # org zone forced to UTC below

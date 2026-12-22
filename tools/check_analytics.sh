@@ -9,8 +9,9 @@ saveteam() { curl -sf -b "$J" -X POST "$B/services/testu/personas/saveteam.json"
 cleanup() { if [ -n "$TEAM" ]; then saveteam "$TEAMMGR" || echo "WARN: could not restore team $TEAM"; fi; rm -f "$J" "$M"; }
 SAID=
 trap 'rc=$?; cleanup; [ "$rc" -eq 0 ] || [ -n "$SAID" ] || echo "FAIL (exit $rc): a request failed -- is the local admin in orgadmin (Task 0 of the plan) and Tomcat up?" >&2; exit $rc' EXIT
-login() { curl -sf -c "$1" -o /dev/null "$B/services/authentication/login.json" -H 'Content-Type: application/json' -d "{\"id\":\"$2\",\"password\":\"$3\"}"; }
-login "$J" admin admin
+. "$(dirname "$0")/eme_login.sh"
+login() { eme_login "$1" "$2"; }  # $3 (a password) is ignored: code sign-in
+login "$J" "${EME_USER:-admin.check@testu.local}"
 for e in overview activity report; do curl -sf -b "$J" "$B/services/testu/analytics/$e.json?from=2026-08-08&to=2026-09-06" > "/tmp/$e.json"; done
 # Any learner with rows: the seed's ids change (diego -> diego@testu.co), so take the first report row.
 U=$(python3 -c 'import json;print(json.load(open("/tmp/report.json"))["rows"][0]["user"])')

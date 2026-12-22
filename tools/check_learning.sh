@@ -6,8 +6,8 @@
 # user is left disabled, the topic threshold override cleared (eMe stores a cleared number as 0 = org default) and the
 # testu_timezone / testu_dailychallenge_min|max catalog settings put back as they were. One learner-visible question's option_d is blanked
 # for a few seconds (content_unavailable) and restored; its automatic questionflag is deleted.
-# The test user gets a fresh random password every run. Admin credentials are required: EME_USER / EME_PASSWORD (no default).
-# Usage: EME_USER=... EME_PASSWORD=... plugins/testu/tools/check_learning.sh   (from the server root; EME_BASE / ES override the local URLs)
+# The test user gets a fresh random password every run. Admin: EME_USER (default admin.check@testu.local), signed in by code read from the local index.
+# Usage: [EME_USER=<local admin email>] plugins/testu/tools/check_learning.sh   (from the server root; EME_BASE / ES override the local URLs)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CP="$ROOT/build:$(find "$ROOT/plugins/system/lib" "$ROOT/plugins/finder/lib" "$ROOT/plugins/community/lib" "$ROOT/tomcat/lib" -type f -name '*.jar' | tr '\n' ':')"
@@ -26,8 +26,7 @@ ES = os.environ.get("ES", "http://localhost:9200/site_catalog")
 for u in (B, ES):
     if urlparse(u).hostname not in ("localhost", "127.0.0.1"):
         sys.exit(f"refusing non-local host: {u}")
-if not os.environ.get("EME_USER") or not os.environ.get("EME_PASSWORD"):
-    sys.exit("set EME_USER and EME_PASSWORD (a local admin) to run the server checks")
+os.environ.setdefault("EME_USER", "admin.check@testu.local")  # a local administrator signed in by code
 USER, PASSWORD = "learn.check@testu.local", "Lc9-" + secrets.token_urlsafe(24)  # per run, never reused
 FAILS = []
 
@@ -67,15 +66,23 @@ def must(what, res):
     return res[1]
 
 
-def login(user, password):
+def login(user, password=None):
+    """Code sign-in (upstream key sign-in has no passwords; password is ignored): request a code, read it from the local
+    index, redeem it on login.json for a cookie session."""
     op = session()
-    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "password": password})
+    st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
+    if st != 200 or body.get("response", {}).get("status") != "ok":
+        raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
+    st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
+    code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
+    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "templogincode": code})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user} failed: {st} {body}")
     return op
 
 
-admin = login(os.environ["EME_USER"], os.environ["EME_PASSWORD"])
+admin = login(os.environ["EME_USER"], None)
 es = session()
 counter = [0]
 NOW = datetime.datetime.now(datetime.timezone.utc)
@@ -586,7 +593,7 @@ try:
     from concurrent.futures import ThreadPoolExecutor
     racers = [("open", None), ("sequential_mastery", "competent"), ("sequential_mastery", "expert"), ("open", None), ("sequential_mastery", "beginner"), ("sequential_mastery", "competent")]
     with ThreadPoolExecutor(len(racers)) as pool:
-        results = list(pool.map(lambda pl: save_policy(pl[0], pl[1], op=login(os.environ["EME_USER"], os.environ["EME_PASSWORD"]), expected=v0 + 1), racers))
+        results = list(pool.map(lambda pl: save_policy(pl[0], pl[1], op=login(os.environ["EME_USER"], None), expected=v0 + 1), racers))
     wins = [x for x in results if x[0] == 200]
     ok(f"policy: {len(racers)} concurrent saves of version {v0 + 2}: exactly one stored, the rest 409 version_conflict, no overwrite",
        len(wins) == 1 and all(x[0] == 409 and x[1].get("error") == "version_conflict" for x in results if x[0] != 200) and len(policy_rows(T)) == len(PRIOR_POLICY) + 2

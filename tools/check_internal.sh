@@ -6,7 +6,7 @@ set -a; . ~/.eme-local.env; set +a
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); U=
 cleanup() { [ -n "$U" ] && curl -sf -b "$J" -X POST "$B/services/testu/personas/setinternal.json" -d userid="$U" -d internal=false >/dev/null || true; rm -f "$J"; }
 trap cleanup EXIT
-curl -sf -c "$J" -o /dev/null "$B/services/authentication/login.json" -H 'Content-Type: application/json' -d "{\"id\":\"$EME_USER\",\"password\":\"$EME_PASSWORD\"}"
+. "$(dirname "$0")/eme_login.sh"; eme_login "$J" "${EME_USER:-admin.check@testu.local}"
 U=$(curl -sf -b "$J" "$B/services/testu/analytics/report.json" | python3 -c 'import sys,json;print(json.load(sys.stdin)["rows"][0]["user"])')
 T0=$(curl -sf -b "$J" "$B/services/testu/analytics/overview.json" | python3 -c 'import sys,json;print(json.load(sys.stdin)["cohort"]["total"])')
 curl -sf -b "$J" -X POST "$B/services/testu/personas/setinternal.json" -d userid="$U" -d internal=true >/dev/null

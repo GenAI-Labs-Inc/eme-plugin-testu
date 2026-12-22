@@ -7,5 +7,5 @@ for t in tutordaily usageevent tutorquestion; do
   echo "$t: $n rows"
 done
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); trap 'rm -f "$J"' EXIT
-curl -sf -c "$J" -o /dev/null "$B/services/authentication/login.json" -H 'Content-Type: application/json' -d '{"id":"admin","password":"admin"}'
+. "$(dirname "$0")/eme_login.sh"; eme_login "$J" "${EME_USER:-admin.check@testu.local}"
 curl -sf -b "$J" "$B/services/testu/personas/me.json" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["role"]=="orgadmin", d; print("admin is orgadmin, perms", len(d["permissions"]))'

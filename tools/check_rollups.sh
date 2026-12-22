@@ -6,7 +6,7 @@ B=${EME_BASE:-http://localhost:8080/site/mediadb}; ES=${ES:-http://localhost:920
 # The injected rating event must go even when an assertion aborts the script under `set -eu`:
 # its id is fixed, so a survivor would re-attach a rating and fail the negative block on the next run.
 trap 'rm -f "$J"; curl -s -X DELETE "$ES/usageevent/chk-rating-pos?refresh=true" -o /dev/null || true' EXIT
-curl -sf -c "$J" -o /dev/null "$B/services/authentication/login.json" -H 'Content-Type: application/json' -d '{"id":"admin","password":"admin"}'
+. "$(dirname "$0")/eme_login.sh"; eme_login "$J" "${EME_USER:-admin.check@testu.local}"
 # The endpoint returns immediately; the event runs async and its last write is tutordaily,
 # so wait for a tutordaily row stamped after the trigger rather than guessing a sleep
 # (one LLM classification round can hold the run for its whole 60 s budget).

@@ -8,8 +8,8 @@
 # again). The test user is left disabled with a fresh random password each run. auditevent rows of the policy changes stay (append-only).
 # testu_timezone is set to a fixed-offset zone whose local hour is 9 right now, so the email `due` checks can see a non-null key.
 # testu_restdays "0" means no rest days (a blank setting reads back as unset = the default 6,7).
-# Admin credentials are required: EME_USER / EME_PASSWORD (no default).
-# Usage: EME_USER=... EME_PASSWORD=... plugins/testu/tools/check_streak.sh   (EME_BASE / ES override the local URLs)
+# Admin: EME_USER (default admin.check@testu.local), signed in by code read from the local index.
+# Usage: [EME_USER=<local admin email>] plugins/testu/tools/check_streak.sh   (EME_BASE / ES override the local URLs)
 set -eu
 exec python3 - "$@" <<'PY'
 import datetime, json, math, os, secrets, sys, time, urllib.error, urllib.request
@@ -22,8 +22,7 @@ ES = os.environ.get("ES", "http://localhost:9200/site_catalog")
 for u in (B, ES):
     if urlparse(u).hostname not in ("localhost", "127.0.0.1"):
         sys.exit(f"refusing non-local host: {u}")
-if not os.environ.get("EME_USER") or not os.environ.get("EME_PASSWORD"):
-    sys.exit("set EME_USER and EME_PASSWORD (a local admin) to run the server checks")
+os.environ.setdefault("EME_USER", "admin.check@testu.local")  # a local administrator signed in by code
 USER, PASSWORD = "streak.check@testu.local", "Sc9-" + secrets.token_urlsafe(24)  # per run, never reused
 ROLE, ROLE_NAME = "streakcheck-area", "Streakcheck Area"
 FAILS = []
@@ -66,15 +65,23 @@ def must(what, res):
     return res[1]
 
 
-def login(user, password):
+def login(user, password=None):
+    """Code sign-in (upstream key sign-in has no passwords; password is ignored): request a code, read it from the local
+    index, redeem it on login.json for a cookie session."""
     op = session()
-    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "password": password})
+    st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
+    if st != 200 or body.get("response", {}).get("status") != "ok":
+        raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
+    st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
+    code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
+    st, body = call(op, "POST", "/services/authentication/login.json", body={"id": user, "templogincode": code})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user} failed: {st} {body}")
     return op
 
 
-admin = login(os.environ["EME_USER"], os.environ["EME_PASSWORD"])
+admin = login(os.environ["EME_USER"], None)
 es = session()
 NOW = datetime.datetime.now(UTC)
 counter = [0]
