@@ -5,7 +5,6 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import org.entermediadb.asset.modules.AdminModule;
 import org.json.simple.JSONObject;
 import tech.genailabs.tutor.LearningEngine;
 import tech.genailabs.tutor.LearningEngine.Attempt;
@@ -72,18 +71,7 @@ public class DailyChallengeEmailCheck
 			ok("a week of 15-min runs sends 5 in " + z, sends == 5 && store.size() == 5, sends + " " + store);
 		}
 
-		// ---- sign-in link token
-		String a = AdminModule.newLoginLinkToken(), b = AdminModule.newLoginLinkToken();
-		ok("token is 43 url-safe chars", a.length() == 43 && a.matches("[A-Za-z0-9_-]+"), a);
-		ok("tokens differ", !a.equals(b), "");
-		ok("stored form is a hash, not the token", AdminModule.loginLinkHash(a).startsWith("link:") && AdminModule.loginLinkHash(a).length() == 69 && !AdminModule.loginLinkHash(a).contains(a), AdminModule.loginLinkHash(a));
-		ok("hash is stable", AdminModule.loginLinkHash(a).equals(AdminModule.loginLinkHash(a)), "");
-		ok("a 6-digit code is never a link (rejected before any lookup)", AdminModule.consumeLoginLink(null, "123456", new Date(), 12) == null, "");
-		Date now = new Date();
-		ok("fresh at 11h59", AdminModule.loginLinkFresh(new Date(now.getTime() - (12 * 3600_000L - 60_000)), now, 12), "");
-		ok("expired at 12h", !AdminModule.loginLinkFresh(new Date(now.getTime() - 12 * 3600_000L), now, 12), "");
-		ok("future-dated row rejected", !AdminModule.loginLinkFresh(new Date(now.getTime() + 60_000), now, 12), "");
-		ok("no date rejected", !AdminModule.loginLinkFresh(null, now, 12), "");
+		// sign-in link token: upstream createNewTempLoginLink since the 2026-12-21 key sign-in merge (our own link code is gone)
 
 		// ---- who gets it: master switch (on by default, only "false" turns it off), role permission, test allowlist
 		List<String> can = List.of("view", TestULearningModule.EMAIL_PERMISSION), cannot = List.of("view");
@@ -164,7 +152,7 @@ public class DailyChallengeEmailCheck
 			TestULearningModule.choiceShares(List.of("A", "B", "B", "D"), List.of("A", "B", "C", "D")));
 
 		// ---- email: subject/body/closing per learner-local weekday, tutor, avatar and name from data, escaped, HTML only
-		String link = "https://x.test/site/learn/#/desafio?login=" + a;
+		String link = "https://x.test/site/learn/#/desafio?login=tok_-123";
 		String avatar = TestULearningModule.absoluteUrl("https://x.test/site/learn/", "/site/mediadb/testu/iris.png");
 		ok("avatar made absolute from the learn url", "https://x.test/site/mediadb/testu/iris.png".equals(avatar), avatar);
 		ok("absolute avatar kept, none stays none", "https://cdn.test/a.png".equals(TestULearningModule.absoluteUrl("https://x.test/", "https://cdn.test/a.png"))

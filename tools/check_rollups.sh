@@ -43,9 +43,12 @@ m = rows("tutormastery", user="diego"); assert m, "no tutormastery for diego"
 for r in m:
     s = sum(int(r.get(k) or 0) for k in ("certaincorrect", "certainwrong", "unsurecorrect", "unsurewrong"))
     assert s == int(r.get("attempts") or 0), (r["_id"], s, r.get("attempts"))
-# (b) tutordaily answers per server-timezone day match the raw tutoranswer rows
+# (b) tutordaily answers per org-timezone day (testu_timezone, UTC when unset, as LearningEngine.orgZone) match the raw tutoranswer rows
+from zoneinfo import ZoneInfo
+tz = [r.get("value") for r in rows("catalogsettings") if r["_id"] == "testu_timezone"]
+zone = ZoneInfo((tz[0] or "").strip() or "UTC") if tz else ZoneInfo("UTC")
 ans = rows("tutoranswer", user="diego")
-per = collections.Counter(datetime.datetime.fromisoformat(a["datecreated"].replace("Z", "+00:00")).astimezone().strftime("%Y%m%d") for a in ans if a.get("datecreated"))
+per = collections.Counter(datetime.datetime.fromisoformat(a["datecreated"].replace("Z", "+00:00")).astimezone(zone).strftime("%Y%m%d") for a in ans if a.get("datecreated"))
 d = {r["_id"]: r for r in rows("tutordaily", user="diego")}
 for day, n in per.items():
     assert f"diego_{day}" in d, (day, sorted(d))

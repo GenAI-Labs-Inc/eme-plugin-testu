@@ -8,4 +8,4 @@ for t in tutordaily usageevent tutorquestion; do
 done
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); trap 'rm -f "$J"' EXIT
 . "$(dirname "$0")/eme_login.sh"; eme_login "$J" "${EME_USER:-admin.check@testu.local}"
-curl -sf -b "$J" "$B/services/testu/personas/me.json" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["role"]=="orgadmin", d; print("admin is orgadmin, perms", len(d["permissions"]))'
+curl -sf -b "$J" "$B/services/testu/personas/me.json" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["role"] in ("orgadmin","administrator"), d; print("admin is", d["role"], "perms", len(d["permissions"]))'

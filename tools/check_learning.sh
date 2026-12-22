@@ -73,6 +73,7 @@ def login(user, password=None):
     st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    call(op, "POST", "/_refresh", base=ES.rsplit("/", 1)[0])  # the new code row is not searchable until the next refresh
     q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
     st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
     code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
@@ -592,8 +593,9 @@ try:
     ok("policy: change audited (actor, action, topic)", len(au) == a0 + 1 and fid(max(au, key=lambda x: x.get("datecreated", ""))["actor"]) == os.environ["EME_USER"], au[-1:] if au else au)
     from concurrent.futures import ThreadPoolExecutor
     racers = [("open", None), ("sequential_mastery", "competent"), ("sequential_mastery", "expert"), ("open", None), ("sequential_mastery", "beginner"), ("sequential_mastery", "competent")]
+    ops = [login(os.environ["EME_USER"], None) for _ in racers]  # one code sign-in at a time: concurrent ones race for the same code
     with ThreadPoolExecutor(len(racers)) as pool:
-        results = list(pool.map(lambda pl: save_policy(pl[0], pl[1], op=login(os.environ["EME_USER"], None), expected=v0 + 1), racers))
+        results = list(pool.map(lambda i: save_policy(racers[i][0], racers[i][1], op=ops[i], expected=v0 + 1), range(len(racers))))
     wins = [x for x in results if x[0] == 200]
     ok(f"policy: {len(racers)} concurrent saves of version {v0 + 2}: exactly one stored, the rest 409 version_conflict, no overwrite",
        len(wins) == 1 and all(x[0] == 409 and x[1].get("error") == "version_conflict" for x in results if x[0] != 200) and len(policy_rows(T)) == len(PRIOR_POLICY) + 2

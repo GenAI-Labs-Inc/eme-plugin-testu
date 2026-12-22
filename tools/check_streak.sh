@@ -72,6 +72,7 @@ def login(user, password=None):
     st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    call(op, "POST", "/_refresh", base=ES.rsplit("/", 1)[0])  # the new code row is not searchable until the next refresh
     q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
     st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
     code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
@@ -342,7 +343,9 @@ try:
     ok("streak.json month: all days, limits.maxdays 14, pauseleft null without a yearly limit",
        len(r["days"]) == ndays and r["limits"]["maxdays"] == 14 and r["pauseleft"] is None, r)
     setting("testu_pause_yeardays", "30")
-    seed_pause(t0 + datetime.timedelta(days=10), t0 + datetime.timedelta(days=12))
+    # within this year: late December's t0+10 is next year and would count 0 used days
+    off = 10 if (t0 + datetime.timedelta(days=12)).year == t0.year else -12
+    seed_pause(t0 + datetime.timedelta(days=off), t0 + datetime.timedelta(days=off + 2))
     r = must("streak.json", streak_month(month))
     used = 0
     for p in r["pauses"]:
@@ -512,7 +515,7 @@ try:
         if row:
             break
         time.sleep(3)
-    ok("recompute wrote this week's areaweek row for the area", row is not None, wid)
+    ok("recompute wrote this week's areaweek row for the area", row is not None, (wid, es_ids("areaweek", {"match_all": {}})))
     if row:
         active, met, pct = int(row["activelearners"]), int(row["metlearners"]), int(row["percent"])
         ok("areaweek counts: active 1 (the area's only learner), met <= active, percent = round(100 met / active)",

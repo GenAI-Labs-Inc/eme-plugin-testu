@@ -6,28 +6,40 @@ stored in tutormastery, and compares every row:
   - score = confidence weight (confident 1, mostlysure .85, notsure .6, noidea .4) x hint factor (1, .75, .5, .25)
   - masterypercent = round(100 x sum(w x score) / sum(w)); band from masterylevel.minpercent, topic override when > 0
   - level = band; section rows (<user>_<section>) and topic rows (<user>_topic_<topic>, blank section); legacy counters
-Expert evidence and live band/percent are checked against state.json when EME_CHECK_USER / EME_CHECK_PASSWORD are set.
+Expert evidence and live band/percent are checked against state.json when EME_CHECK_USER (+ EME_CHECK_PASSWORD without ES) is set.
 Users with an answer newer than their rows' computedat (live activity) are skipped, not failed. Read-only. Exit 1 on mismatch.
-Usage: EME_USER=... EME_PASSWORD=... python3 tools/check_mastery.py [BASE]   (no default credentials)"""
+Sign-in: with ES set (a local index), by code read from it (key sign-in servers have no passwords); else EME_PASSWORD.
+Usage: EME_USER=... ES=http://localhost:9201/site_catalog | EME_PASSWORD=... python3 tools/check_mastery.py [BASE]"""
 import json, math, os, sys, urllib.request, http.cookiejar
 from fractions import Fraction
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 B = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("EME_BASE", "http://localhost:8080/site/mediadb")
 CONF = {"confident": Fraction(1), "mostlysure": Fraction(85, 100), "notsure": Fraction(6, 10), "noidea": Fraction(4, 10)}  # exact: 42.5 must round to 43
 WEIGHT = {"beginner": 1, "competent": 2, "expert": 4}
 
 
+ES = os.environ.get("ES")
+
+
 def login(user, password):
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    req = urllib.request.Request(f"{B}/services/authentication/login.json", json.dumps({"id": user, "password": password}).encode(),
-                                 headers={"Content-Type": "application/json"})
-    op.open(req).read()
+    body = {"id": user, "password": password}
+    if ES:  # code sign-in: request a code, read it from the local index, redeem it
+        op.open(f"{B}/services/authentication/sendusercode.json", urlencode({"email": user}).encode()).read()
+        base = ES.rsplit("/", 1)[0]
+        urllib.request.urlopen(urllib.request.Request(f"{base}/_refresh", method="POST")).read()
+        q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
+        hits = json.load(urllib.request.urlopen(f"{base}/_all/templogincode/_search?{q}"))["hits"]["hits"]
+        body = {"id": user, "templogincode": hits[0]["_source"]["securitycode"] if hits else None}
+    req = urllib.request.Request(f"{B}/services/authentication/login.json", json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    if json.load(op.open(req)).get("response", {}).get("status") != "ok":
+        sys.exit(f"login {user} failed")
     return op
 
 
-if not os.environ.get("EME_USER") or not os.environ.get("EME_PASSWORD"):
-    sys.exit("set EME_USER and EME_PASSWORD (an admin of the target server)")
+if not os.environ.get("EME_USER") or not (ES or os.environ.get("EME_PASSWORD")):
+    sys.exit("set EME_USER and ES (local index, code sign-in) or EME_PASSWORD (an admin of the target server)")
 admin = login(os.environ["EME_USER"], os.environ["EME_PASSWORD"])
 
 
@@ -164,7 +176,7 @@ print(f"stored rows: {checked} checked, {bad} mismatches, {len(extra)} extra, {s
 # ---- live: expert evidence, band, percent against state.json for one learner
 cu, cp = os.environ.get("EME_CHECK_USER"), os.environ.get("EME_CHECK_PASSWORD")
 live_bad = 0
-if cu and cp:
+if cu and (cp or ES):
     me = login(cu, cp)
     st = json.load(me.open(f"{B}/services/testu/learn/state.json"))
     latest = {a["q"]: a for a in by_user.get(cu, [])}
@@ -178,5 +190,5 @@ if cu and cp:
                 print("LIVE MISMATCH", cu, obj["id"], "expected", (p, band, ev), "got", got)
     print(f"live state.json for {cu}: {live_bad} mismatches")
 else:
-    print("live state.json check skipped (set EME_CHECK_USER / EME_CHECK_PASSWORD)")
+    print("live state.json check skipped (set EME_CHECK_USER, + EME_CHECK_PASSWORD without ES)")
 sys.exit(1 if bad or extra or live_bad else 0)

@@ -64,6 +64,7 @@ def login(user, password=None):
     st, body = call(op, "POST", "/services/authentication/sendusercode.json", form={"email": user})
     if st != 200 or body.get("response", {}).get("status") != "ok":
         raise SystemExit(f"login {user}: sendusercode failed: {st} {body}")
+    call(op, "POST", "/_refresh", base=ES.rsplit("/", 1)[0])  # the new code row is not searchable until the next refresh
     q = urlencode({"size": 1, "sort": "date:desc", "q": f'email:"{user}"'})
     st, hits = call(op, "GET", "/_all/templogincode/_search?" + q, base=ES.rsplit("/", 1)[0])
     code = hits["hits"]["hits"][0]["_source"]["securitycode"] if st == 200 and hits.get("hits", {}).get("hits") else None
