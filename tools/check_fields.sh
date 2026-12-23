@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Fields of Task 1 are known to the server: a search on each new searchtype answers (0 hits is fine, 404/500 is not).
 set -eu
 ES=${ES:-http://localhost:9200/site_catalog}

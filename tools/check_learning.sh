@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Learning engine v1 (spec docs/superpowers/specs/2026-09-14-learning-engine.md): pure dc-v0 checks, then server checks
 # against a local eMe as the test user learn.check@testu.local. LOCAL ONLY. Every row it writes (tutoranswer, tutorexposure,
 # dailychallengeset, learningsession, subtopicunlock, subtopicpolicy versions it added, topicrequirement lcheck-*, the user's tutormastery/tutordaily

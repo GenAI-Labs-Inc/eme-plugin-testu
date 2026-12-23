@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Regression check for setrole.json: the new role must be visible to the target
 # user on their next login without a Tomcat restart (profile cache bug, 06-09).
 # Usage: [EME_USER=<local admin email>] TARGET=<local user email> ./tools/check_setrole.sh   (code sign-in, ES = local eMe index)

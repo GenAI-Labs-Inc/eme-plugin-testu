@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Forgetting model, readiness wiring (spec docs/superpowers/specs/2026-11-30-forgetting-model-design.md section 6): pure ForgettingCheck,
 # then server checks against a local eMe as the test learner forget.check@testu.local and the test manager forget.mgr@testu.local.
 # LOCAL ONLY (refuses any other host). Asserts: state.json topics carry percenttoday/bandtoday/freshness/forgettingk and readinessvisible;

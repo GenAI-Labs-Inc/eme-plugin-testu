@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Certifications (spec 2026-09-23): server checks of the submitevaluation pass hook, state.json's top-level certifications
 # array and startevaluation's 409 valid_until refusal, against a local eMe as cert.check@testu.local. LOCAL ONLY. Header
 # (guards, session, call, ok, must, login, es_ids, delete_rows, refresh, put_row, es_doc, usersave, make_user, audits,

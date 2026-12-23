@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Mission agent (task 4, spec 2026-10-05-mission-agent-design): server checks that job-profile withindays writes a
 # learnertarget row on setprofiles/saveprofile, and that a written date never moves. LOCAL ONLY, as mission.check@testu.local.
 # Header (guards, session, call, ok, must, login, es_ids, delete_rows, refresh, put_row, es_doc, usersave, make_user, audits,

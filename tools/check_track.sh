@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 set -eu
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; ES=${ES:-http://localhost:9200/site_catalog}; J=$(mktemp); trap 'rm -f "$J"' EXIT
 . "$(dirname "$0")/eme_login.sh"; eme_login "$J" "${EME_USER:-admin.check@testu.local}"

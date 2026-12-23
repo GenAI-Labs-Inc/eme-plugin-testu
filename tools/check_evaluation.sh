@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Evaluation Mode (spec docs/superpowers/specs/2026-09-16-evaluation-mode-design.md): server checks of the learner side
 # (evaluation.json, startevaluation.json, submitevaluation.json, answer.json mode evaluation) against a local eMe as
 # eval.check@testu.local. LOCAL ONLY, then the admin side (evaluationblueprint.json, evaluationrequired on profile rows,

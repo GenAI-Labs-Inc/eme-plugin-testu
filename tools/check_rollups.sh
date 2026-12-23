@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Analytics v1: calibration counters, tutordaily and tutorquestion rollups.
 # Triggers the catalog event through recompute.json and asserts the result against Elasticsearch.
 set -eu

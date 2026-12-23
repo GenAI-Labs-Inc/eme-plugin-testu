@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Streak, session size, pauses, shifts, badges, catch-up, emails, area metric and the console policy endpoint (spec
 # docs/superpowers/specs/2026-11-30-streak-and-session-size-design.md), against a local eMe as the test user streak.check@testu.local.
 # LOCAL ONLY (refuses any other host). Pure checks: sh tools/wcheck.sh StreakCalcCheck BadgesCheck AreaMetricCheck LearningEngineCheck.

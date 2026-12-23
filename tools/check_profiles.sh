@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Job profiles (spec docs/superpowers/specs/2026-09-16-job-profiles-design.md): server checks against a local eMe as
 # profile.check@testu.local. LOCAL ONLY. Writes and removes: jobrole pcheck-*, topicrequirement pcheck-*, the user's learning rows.
 # Usage: [EME_USER=<local admin email>] plugins/testu/tools/check_profiles.sh   (from the server root)

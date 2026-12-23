@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Analytics v1: the three read endpoints (overview, activity, person) and the manager scope.
 set -eu
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); M=$(mktemp)

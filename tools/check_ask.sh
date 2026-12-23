@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Analytics v1: the IRIS analyst endpoint -- fact sheet shape, then a grounded ask with verified citations.
 set -eu
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); trap 'rm -f "$J"' EXIT

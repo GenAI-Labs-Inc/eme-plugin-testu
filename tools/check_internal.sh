@@ -3,6 +3,7 @@
 # Flags the first non-admin learner in report.json, checks users.json / overview cohort / person.json, then unflags.
 set -eu
 set -a; . ~/.eme-local.env; set +a
+. "$(dirname "$0")/es_detect.sh"
 B=${EME_BASE:-http://localhost:8080/site/mediadb}; J=$(mktemp); U=
 cleanup() { [ -n "$U" ] && curl -sf -b "$J" -X POST "$B/services/testu/personas/setinternal.json" -d userid="$U" -d internal=false >/dev/null || true; rm -f "$J"; }
 trap cleanup EXIT

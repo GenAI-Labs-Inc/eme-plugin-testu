@@ -1,4 +1,5 @@
 #!/bin/sh
+. "$(dirname "$0")/es_detect.sh"
 # Tutor chat history against the local server: chat.json create/rename/hide/unhide, chats.json list
 # and search (accent-insensitive, multi-word, reply-only match), 403 on someone else's chat, and
 # sessions never resolving to a free chat. Leaves one hidden chat with one real exchange in the
