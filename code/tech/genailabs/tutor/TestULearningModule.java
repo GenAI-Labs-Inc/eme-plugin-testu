@@ -2842,7 +2842,8 @@ public class TestULearningModule extends TestUBaseModule
 		from.setPersonal(String.valueOf(mail[3]));
 		// No text part: PostMail wraps text + html in multipart/mixed (not alternative), so Gmail showed both, one after the other.
 		// The tutor's picture travels with the message (multipart/related), so no mail client has to fetch it.
-		pm.postMail(pm.parseEmails(new String[] {inTo}), mail[0] == null ? null : String.valueOf(mail[0]), String.valueOf(mail[1]), null, from,
+		String html = EmailSkin.apply(EmailSkin.of(archive), learnUrl(archive), String.valueOf(mail[1]));
+		pm.postMail(pm.parseEmails(new String[] {inTo}), mail[0] == null ? null : String.valueOf(mail[0]), html, null, from,
 			mail[4] == null ? null : java.util.Collections.singletonList(mail[4]), null);
 	}
 
@@ -4873,7 +4874,7 @@ public class TestULearningModule extends TestUBaseModule
 				((org.entermediadb.email.TemplateWebEmail) w).getFileAttachments().add(avatar[1]);
 			}
 		}
-		inReq.putPageValue("testuloginhtml", m[1]);
+		inReq.putPageValue("testuloginhtml", EmailSkin.apply(EmailSkin.of(archive), learnUrl(archive), m[1]));
 	}
 
 	/**
@@ -5069,7 +5070,7 @@ public class TestULearningModule extends TestUBaseModule
 		out.put("subject", mail[0]);
 		if (mine)
 		{
-			out.put("html", mail[1]);
+			out.put("html", EmailSkin.apply(EmailSkin.of(archive), learnurl, String.valueOf(mail[1]))); // as sent
 			out.put("link", mail[2]);
 		}
 		out.put("embeddedavatarbytes", mail[4] == null ? null : ((org.entermediadb.email.PostMail.InlineImage) mail[4]).data.length);
