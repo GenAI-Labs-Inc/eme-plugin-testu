@@ -821,6 +821,7 @@ public class TestULearningModule extends TestUBaseModule
 		err.put("reason", inStatus.get("reason"));
 		err.put("nextallowedat", inStatus.get("nextallowedat"));
 		err.put("validuntil", inStatus.get("validuntil"));
+		err.put("answersneeded", inStatus.get("answersneeded"));
 		if (inReq.getResponse() != null)
 		{
 			inReq.getResponse().setStatus(409);
@@ -1657,7 +1658,8 @@ public class TestULearningModule extends TestUBaseModule
 			b.strategy = param(inReq, "strategy") == null ? "random" : param(inReq, "strategy");
 			b.mix = param(inReq, "difficultymix") == null ? "proportional" : param(inReq, "difficultymix");
 			b.requirelearncomplete = !"false".equals(param(inReq, "requirelearncomplete"));
-			String[][] numbers = {{"maxquestions", "20"}, {"minpersubtopic", "0"}, {"passpercent", "70"}, {"subtopicminpercent", "0"}, {"timerminutes", "0"}, {"retakewaithours", "0"}, {"maxattempts", "0"}};
+			b.unlockmode = param(inReq, "unlockmode") == null ? "none" : param(inReq, "unlockmode");
+			String[][] numbers = {{"maxquestions", "20"}, {"minpersubtopic", "0"}, {"passpercent", "70"}, {"subtopicminpercent", "0"}, {"timerminutes", "0"}, {"retakewaithours", "0"}, {"maxattempts", "0"}, {"unlockvalue", "0"}};
 			int[] values = new int[numbers.length];
 			for (int i = 0; i < numbers.length; i++)
 			{
@@ -1680,6 +1682,7 @@ public class TestULearningModule extends TestUBaseModule
 			b.timerminutes = values[4];
 			b.retakewaithours = values[5];
 			b.maxattempts = values[6];
+			b.unlockvalue = values[7];
 			String excluded = param(inReq, "excludedsections");
 			if (excluded != null)
 			{
@@ -1768,6 +1771,8 @@ public class TestULearningModule extends TestUBaseModule
 					row.setValue("retakewaithours", b.retakewaithours);
 					row.setValue("maxattempts", b.maxattempts);
 					row.setValue("requirelearncomplete", b.requirelearncomplete);
+					row.setValue("unlockmode", b.unlockmode);
+					row.setValue("unlockvalue", b.unlockvalue);
 					row.setValue("user", b.user);
 					row.setValue("datecreated", b.created);
 					searcher.saveData(row, user);

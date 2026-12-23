@@ -46,6 +46,7 @@ public class LearningEngine
 	/** Modes answer.json / exposure.json accept: the learning modes plus evaluation. */
 	public static final Set<String> ACCEPTED_MODES = Set.of("learn", "dailychallenge", "improve", EVALUATION);
 	public static final Set<String> STRATEGIES = Set.of("random", "reserved");
+	public static final Set<String> UNLOCKMODES = Set.of("none", "count", "percent");
 	public static final Set<String> MIXES = Set.of("proportional", "balanced");
 	/** An attempt without a timer stays open this long: one sitting = one bounded window. ponytail: a catalog setting if an org asks. */
 	public static final long UNTIMED_WINDOW_MS = 24L * 3600 * 1000;
@@ -1163,6 +1164,9 @@ public class LearningEngine
 	public static class Blueprint
 	{
 		public String topicid, strategy = "random", mix = "proportional", user;
+		/** Answers gate: none | count (unlockvalue distinct topic questions answered in learning) | percent (unlockvalue % of them). */
+		public String unlockmode = "none";
+		public int unlockvalue;
 		/** not_configured | inactive | invalid_<field>; null = usable. */
 		public String reason = "not_configured";
 		public int version, maxquestions = 20, minpersubtopic, passpercent = 70, subtopicminpercent, timerminutes, retakewaithours, maxattempts;
@@ -1190,6 +1194,8 @@ public class LearningEngine
 			o.put("retakewaithours", retakewaithours);
 			o.put("maxattempts", maxattempts);
 			o.put("requirelearncomplete", requirelearncomplete);
+			o.put("unlockmode", unlockmode);
+			o.put("unlockvalue", unlockvalue);
 			JSONArray ex = new JSONArray();
 			ex.addAll(new java.util.TreeSet<>(excludedsections));
 			o.put("excludedsections", ex);
@@ -1236,6 +1242,14 @@ public class LearningEngine
 		if (b.maxattempts < 0)
 		{
 			return "maxattempts";
+		}
+		if (!UNLOCKMODES.contains(b.unlockmode))
+		{
+			return "unlockmode";
+		}
+		if ("none".equals(b.unlockmode) ? b.unlockvalue != 0 : b.unlockvalue < 1 || b.unlockvalue > ("percent".equals(b.unlockmode) ? 100 : 1000))
+		{
+			return "unlockvalue";
 		}
 		return null;
 	}
@@ -1861,8 +1875,27 @@ public class LearningEngine
 	}
 
 	/**
+	 * Pure. How many more distinct topic questions the learner must answer in Learn / Daily Challenge before b's answers gate opens;
+	 * 0 = open (or no gate). The target never exceeds the topic's question count, so a small topic cannot lock the evaluation forever.
+	 */
+	public static int answersNeeded(Blueprint b, Topic t, Learner l)
+	{
+		int total = t.questions.size();
+		int target = "count".equals(b.unlockmode) ? Math.min(b.unlockvalue, total) : "percent".equals(b.unlockmode) ? (int) Math.ceil(b.unlockvalue * total / 100.0) : 0;
+		int answered = 0;
+		for (Question q : t.questions)
+		{
+			if (l.answeredInSequence.contains(q.id))
+			{
+				answered++;
+			}
+		}
+		return Math.max(0, target - answered);
+	}
+
+	/**
 	 * Pure. The learner's evaluation status on t at inNow, precedence: not_available (no usable blueprint), in_progress (open attempt),
-	 * passed (terminal in v1), locked (topic_locked | learn_incomplete), waiting (retakewaithours after a failed attempt), exhausted
+	 * passed (terminal in v1), locked (topic_locked | learn_incomplete | answers_needed), waiting (retakewaithours after a failed attempt), exhausted
 	 * (maxattempts reached), available. Returns {status, reason, canstart, required, passed, passedat, scorepercent, attempts,
 	 * attemptsleft, nextallowedat, inprogress:{attemptid, expiresat, total, answered} | null, lastresult | null}, plus maxquestions
 	 * and timerminutes when the blueprint is usable (absent with the rest of it when the evaluation is not on offer).
@@ -1953,6 +1986,12 @@ public class LearningEngine
 			status = "locked";
 			reason = "learn_incomplete";
 		}
+		else if (answersNeeded(b, t, l) > 0)
+		{
+			status = "locked";
+			reason = "answers_needed";
+			o.put("answersneeded", answersNeeded(b, t, l)); // remaining only: the learner never sees the topic's question total
+		}
 		else if (last != null && last.submitted != null && b.retakewaithours > 0 && inNow.before(new Date(last.submitted.getTime() + b.retakewaithours * 3600_000L)))
 		{
 			status = "waiting";
@@ -2001,6 +2040,8 @@ public class LearningEngine
 		b.retakewaithours = intOr(d.get("retakewaithours"), 0);
 		b.maxattempts = intOr(d.get("maxattempts"), 0);
 		b.requirelearncomplete = !"false".equals(String.valueOf(d.get("requirelearncomplete")));
+		b.unlockmode = d.get("unlockmode") == null || d.get("unlockmode").isEmpty() ? "none" : d.get("unlockmode");
+		b.unlockvalue = intOr(d.get("unlockvalue"), 0);
 		Object ex = JSONValue.parse(String.valueOf(d.get("excludedsections")));
 		if (ex instanceof List)
 		{
