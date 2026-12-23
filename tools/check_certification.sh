@@ -326,6 +326,16 @@ try:
     mine2 = [r for r in lst2["rows"] if r["user"] == USER]
     ok("manual: scorepercent null after reload (not 0)", mine2 and mine2[0]["scorepercent"] is None, mine2)
 
+    # reminder email (Diego 2026-12-23): 30/14/7 days before expiry, previewed as sent; nothing after the expiry
+    mailurl = f"/services/testu/learn/certificationemail.json?user={quote(USER)}&topicid={T}"
+    ok("reminder email: learner -> 403", call(me, "GET", mailurl)[0] == 403, "")
+    for days, stage in ((31, 0), (30, 30), (14, 14), (7, 7)):
+        put_row("certification", USER + "_" + T, {"passedat": iso(NOW - datetime.timedelta(days=200)), "extendeduntil": iso(NOW + datetime.timedelta(days=days))}); refresh()
+        r = must("reminder email", call(admin, "GET", mailurl))
+        ok(f"reminder email: {days} days -> stage {stage}", r["days"] == days and r["stage"] == stage, {k: v for k, v in r.items() if k != "html"})
+    ok("reminder email: as sent, tutor picture and footer in", "data:image/png;base64," in r["html"] and "cid:" not in r["html"] and r["html"].count("Powered by TestU Learn") == 1, "")
+    put_row("certification", USER + "_" + T, {"extendeduntil": None}); refresh()
+
     # reminder stages + 15-minute event (Task 8, spec 2026-09-23) -- while validitymonths is still 6/renewalwindowdays 30
     # (the profile edit below changes them), so a passedat 200 days ago is ~20 days past expiry.
     put_row("certification", USER + "_" + T, {"passedat": iso(NOW - datetime.timedelta(days=200)), "reminderssent": "[]"}); refresh()

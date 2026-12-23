@@ -1,6 +1,6 @@
 <page>
   <property name="eventname">TestU: certification reminders</property>
-  <property name="eventdescription">Certification reminder stages (window_open, 7d, 1d, expired, scheduled_day), one learnernotification per stage per cycle</property>
+  <property name="eventdescription">Certification reminder stages (window_open, 7d, 1d, expired, scheduled_day), one learnernotification per stage per cycle; plus the reminder email 30, 14 and 7 days before expiry at 10:00 in each person's zone (on unless catalog setting testu_certificationemail is false; testu_certificationemail_only = test allowlist; only roles with permission testu_certificationemail)</property>
   <property name="enabled">true</property>
   <property name="period">15m</property>
   <property name="delay">4m</property>

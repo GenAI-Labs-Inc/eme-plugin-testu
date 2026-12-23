@@ -36,7 +36,6 @@ public class WeeklySummaryEmailCheck
 		busy.topics.add(move("Seguridad en Mina", 38, "beginner", 33, "beginner", "competent", false));
 		busy.topics.add(move("Gestión Ambiental", 12, "beginner", 12, "beginner", null, null));
 		busy.forecasts.add(new String[] {"Seguridad en Mina", "competent", "2026-10-16"});
-		busy.certs.add(new String[] {"Ciberseguridad", "renewal_due", "2026-10-10"});
 		busy.focus = new String[] {"improve", "Phishing y correo seguro", "Ciberseguridad"};
 		busy.days = new String[] {"2026-09-19", "2026-09-20", "2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24", "2026-09-25"};
 		busy.dayAnswers = new int[] {0, 0, 18, 0, 22, 9, 13};
@@ -52,7 +51,7 @@ public class WeeklySummaryEmailCheck
 		ok("goal met / goal", l[1].contains("✓ Meta: Competente") && l[1].contains(">Meta: Competente"), "");
 		ok("two-tone bar", l[1].contains("width=\"51%\" height=\"8\" bgcolor=\"#8F4A27\"") && l[1].contains("width=\"13%\" height=\"8\" bgcolor=\"#E8703A\""), "");
 		ok("forecast date", l[1].contains("A este ritmo: Competente en Seguridad en Mina hacia el 16 de octubre."), "");
-		ok("certification renewal", l[1].contains("Ciberseguridad: renuévala antes del 10 de octubre."), "");
+		ok("no certification content (CertificationEmail's own)", !l[1].contains("🎓") && !l[1].toLowerCase().contains("certifica"), "");
 		ok("focus", l[1].contains("Refuerza Phishing y correo seguro (Ciberseguridad)"), "");
 		ok("link escaped", l[1].contains("campaign=weeklysummary&amp;login=T"), "");
 		ok("friday closing", l[1].contains("Nos vemos el lunes"), "");
@@ -70,7 +69,7 @@ public class WeeklySummaryEmailCheck
 		busy.prevAnswers = 30;
 		ok("capitals title-cased", "Victor Manuel de la Cruz".equals(WeeklySummaryEmail.displayName("VICTOR MANUEL DE LA CRUZ")), WeeklySummaryEmail.displayName("VICTOR MANUEL DE LA CRUZ"));
 		ok("mixed case kept", "Ana McKay".equals(WeeklySummaryEmail.displayName("Ana McKay")), "");
-		ok("no streak, no forecast, no certs", !q[1].contains("Desafíos Diarios seguidos") && !q[1].contains("A este ritmo") && !q[1].contains("🎓"), "");
+		ok("no streak, no forecast", !q[1].contains("Desafíos Diarios seguidos") && !q[1].contains("A este ritmo"), "");
 
 		LearnerWeek fresh = new LearnerWeek();
 		String[] f = WeeklySummaryEmail.learnerContent(false, fresh, "IRIS", null, "L");

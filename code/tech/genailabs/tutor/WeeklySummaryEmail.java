@@ -243,7 +243,6 @@ public class WeeklySummaryEmail
 		public int[] dayAnswers = new int[7];
 		public List<TopicMove> topics = new ArrayList<>();
 		public List<String[]> forecasts = new ArrayList<>(); // {topic, level, yyyy-MM-dd}
-		public List<String[]> certs = new ArrayList<>(); // {topic, status expired|renewal_due|available, yyyy-MM-dd or null}
 		public String[] focus; // {mode learn|improve, subtopic or null, topic}
 		// Weekly objective (amendment 2026-10-06), from mission.json's goal/week; goalTopic null = no goal, no block.
 		public String goalStatus, goalTopic, goalLevel, goalDeadline, goalBand;
@@ -371,19 +370,6 @@ public class WeeklySummaryEmail
 					w.forecasts.add(new String[] {t.title, target, today.plusDays(((Number) f.get("eta")).longValue()).toString()});
 				}
 			}
-			org.json.simple.JSONObject c = LearningEngine.certificationStatus(t, l, now, orgzone);
-			if (c != null)
-			{
-				String s = String.valueOf(c.get("status"));
-				if ("expired".equals(s) || "renewal_due".equals(s))
-				{
-					w.certs.add(new String[] {t.title, s, (String) c.get("expiry")});
-				}
-				else if ("not_certified".equals(s) && Boolean.TRUE.equals(LearningEngine.evaluationStatus(t, l, now, orgzone).get("canstart")))
-				{
-					w.certs.add(new String[] {t.title, "available", null});
-				}
-			}
 		}
 		// Biggest movers first, then the lowest mastery (what is left to do).
 		w.topics.sort((a, b2) -> a.percent - a.percentBefore != b2.percent - b2.percentBefore ? (b2.percent - b2.percentBefore) - (a.percent - a.percentBefore) : a.percent - b2.percent);
@@ -404,6 +390,11 @@ public class WeeklySummaryEmail
 				w.goalTopic = (String) g.get("topictitle");
 				w.goalLevel = (String) g.get("requiredlevel");
 				w.goalDeadline = (String) g.get("deadline");
+				if (TestULearningModule.certificationGoal(w.goalStatus, g))
+				{
+					w.goalStatus = "pace"; // just the practice: the certification has its own email (CertificationEmail)
+					w.goalDeadline = null;
+				}
 				w.goalBand = (String) g.get("band");
 				w.goalPercent = LearningEngine.intOr(g.get("masterypercent"), 0);
 				w.goalDone = LearningEngine.intOr(wk.get("sessionsdone"), 0);
@@ -516,12 +507,6 @@ public class WeeklySummaryEmail
 		{
 			next.add(new String[] {"📈", en ? "At this pace: " + band(en, f[1]) + " in " + f[0] + " by " + date(en, f[2]) + "."
 					: "A este ritmo: " + band(en, f[1]) + " en " + f[0] + " hacia el " + date(en, f[2]) + "."});
-		}
-		for (String[] c : w.certs)
-		{
-			next.add(new String[] {"🎓", "expired".equals(c[1]) ? (en ? c[0] + ": certification expired. Renew it in the app." : c[0] + ": tu certificación venció. Renuévala en la app.")
-					: "renewal_due".equals(c[1]) ? (en ? c[0] + ": renew it before " + date(en, c[2]) + "." : c[0] + ": renuévala antes del " + date(en, c[2]) + ".")
-							: (en ? c[0] + ": you can now take the certification." : c[0] + ": ya puedes rendir la certificación.")});
 		}
 		if (w.focus != null)
 		{

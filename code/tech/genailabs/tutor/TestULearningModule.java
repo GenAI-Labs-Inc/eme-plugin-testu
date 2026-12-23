@@ -2343,6 +2343,12 @@ public class TestULearningModule extends TestUBaseModule
 		return sent;
 	}
 
+	/** The goal is about a certification or its evaluation: left out of the Daily Challenge and weekly emails, CertificationEmail's own. Pure. */
+	public static boolean certificationGoal(String status, JSONObject goal)
+	{
+		return "ready".equals(status) || goal != null && "certification".equals(goal.get("deadlinesource"));
+	}
+
 	static String missionText(String status, JSONObject goal)
 	{
 		String topic = goal == null ? "" : String.valueOf(goal.get("topictitle"));
@@ -2847,6 +2853,18 @@ public class TestULearningModule extends TestUBaseModule
 			mail[4] == null ? null : java.util.Collections.singletonList(mail[4]), null);
 	}
 
+	/** inMail's page as sent, for the preview endpoints: skinned, with the tutor's attached picture inlined (a browser can't load cid:). */
+	static String previewHtml(MediaArchive archive, Object[] inMail)
+	{
+		String html = EmailSkin.apply(EmailSkin.of(archive), learnUrl(archive), String.valueOf(inMail[1]));
+		if (inMail[4] == null)
+		{
+			return html;
+		}
+		org.entermediadb.email.PostMail.InlineImage i = (org.entermediadb.email.PostMail.InlineImage) inMail[4];
+		return html.replace("cid:" + i.cid, "data:" + i.contenttype + ";base64," + java.util.Base64.getEncoder().encodeToString(i.data));
+	}
+
 	/** Sender address: catalog setting testu_email_from, else system_from_email. */
 	static String emailFrom(MediaArchive archive)
 	{
@@ -2878,9 +2896,10 @@ public class TestULearningModule extends TestUBaseModule
 		{
 			JSONObject mission = (JSONObject) missionOf(archive, u, new Date())[0];
 			String status = String.valueOf(mission.get("status"));
-			if (!"no_goal".equals(status) && !"pace".equals(status))
+			JSONObject goal = (JSONObject) mission.get("goal");
+			if (!"no_goal".equals(status) && !"pace".equals(status) && !certificationGoal(status, goal))
 			{
-				missionLine = missionText(status, (JSONObject) mission.get("goal"));
+				missionLine = missionText(status, goal);
 			}
 		}
 		catch (Exception e)
@@ -2965,12 +2984,68 @@ public class TestULearningModule extends TestUBaseModule
 		out.put("from", emailFrom(archive));
 		out.put("kind", admin ? "admin" : "learner");
 		out.put("subject", mail[0]);
-		out.put("html", mail[1]);
+		out.put("html", previewHtml(archive, mail));
 		out.put("eligible", mayReceive(archive.getCatalogSettingValue(WeeklySummaryEmail.PERMISSION), archive.getCatalogSettingValue(WeeklySummaryEmail.PERMISSION + "_only"),
 				u.get("email"), perms, admin ? WeeklySummaryEmail.ADMIN_PERMISSION : WeeklySummaryEmail.PERMISSION));
 		String due = WeeklySummaryEmail.dueKey(u.getId(), zoneOf(userZone(archive, u.getId()), (java.time.ZoneId) new LearningEngine(archive).orgZone()[0]), java.time.Instant.now());
 		out.put("due", due == null || !admin ? due : due + "admin");
 		out.put("sent", send);
+		reply(inReq, out);
+	}
+
+	/** Periodic (catalog event certificationreminders): see CertificationEmail.run. Returns the number sent. */
+	public int certificationEmail(MediaArchive archive)
+	{
+		return new CertificationEmail(this, archive).run();
+	}
+
+	/**
+	 * services/testu/learn/certificationemail.json?user=&topicid= -- that learner's certification reminder, for QA: {ok, to, from,
+	 * subject, html, days, stage (0 = none due), key, eligible}. Preview only, never sends. training_manage.
+	 */
+	public void certificationEmailPreview(WebPageRequest inReq)
+	{
+		if (requireUser(inReq) == null)
+		{
+			return;
+		}
+		if (!canManageProgression(inReq))
+		{
+			fail(inReq, 403, "forbidden");
+			return;
+		}
+		MediaArchive archive = getMediaArchive(inReq);
+		if (learnUrl(archive) == null)
+		{
+			fail(inReq, 409, "learnurl_not_configured");
+			return;
+		}
+		String userid = param(inReq, "user");
+		Data u = userid == null ? null : (Data) archive.getSearcher("user").searchById(userid);
+		if (u == null)
+		{
+			fail(inReq, 404, "unknown_user");
+			return;
+		}
+		CertificationEmail c = new CertificationEmail(this, archive);
+		CertificationEmail.Reminder r = c.reminder(u, param(inReq, "topicid"));
+		if (r == null)
+		{
+			fail(inReq, 404, "no_expiring_certification");
+			return;
+		}
+		Object[] mail = c.mail(u, r);
+		JSONObject out = new JSONObject();
+		out.put("ok", Boolean.TRUE);
+		out.put("to", u.get("email"));
+		out.put("from", emailFrom(archive));
+		out.put("subject", mail[0]);
+		out.put("html", previewHtml(archive, mail));
+		out.put("days", r.days);
+		out.put("stage", CertificationEmail.stage(r.days));
+		out.put("key", CertificationEmail.key(u.getId(), r));
+		out.put("eligible", mayReceive(archive.getCatalogSettingValue(CertificationEmail.PERMISSION), archive.getCatalogSettingValue(CertificationEmail.PERMISSION + "_only"),
+				u.get("email"), rolePermissions(archive, u.getId(), new java.util.HashMap<>()), CertificationEmail.PERMISSION));
 		reply(inReq, out);
 	}
 
@@ -3039,7 +3114,7 @@ public class TestULearningModule extends TestUBaseModule
 		{
 			Object[] mail = d.mail(u, rows);
 			out.put("subject", mail[0]);
-			out.put("html", mail[1]);
+			out.put("html", previewHtml(archive, mail));
 			for (SupervisorDigest.Row r : rows)
 			{
 				JSONObject o = new JSONObject();
@@ -5070,7 +5145,7 @@ public class TestULearningModule extends TestUBaseModule
 		out.put("subject", mail[0]);
 		if (mine)
 		{
-			out.put("html", EmailSkin.apply(EmailSkin.of(archive), learnurl, String.valueOf(mail[1]))); // as sent
+			out.put("html", previewHtml(archive, mail)); // as sent
 			out.put("link", mail[2]);
 		}
 		out.put("embeddedavatarbytes", mail[4] == null ? null : ((org.entermediadb.email.PostMail.InlineImage) mail[4]).data.length);
