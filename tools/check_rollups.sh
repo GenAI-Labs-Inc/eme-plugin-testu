@@ -13,19 +13,28 @@ trap 'rm -f "$J"; curl -s -X DELETE "$ES/usageevent/chk-rating-pos?refresh=true"
 recompute() {
   T0=$(python3 -c 'import time; print(int(time.time() * 1000))')
   curl -sf -b "$J" -X POST "$B/services/testu/analytics/recompute.json" >/dev/null
-  python3 - "$ES" "$T0" <<'WAIT'
-import sys, json, time, datetime, urllib.request
-ES, t0 = sys.argv[1], int(sys.argv[2]) / 1000.0
-deadline = time.time() + 240
-while time.time() < deadline:
+  # tutordaily.computedat is the run's start (computemastery's `now`, before it reads usageevent). A run that began
+  # before the trigger, or one still going that absorbs it, read the data before our writes: wait for a run that
+  # started after T0, and trigger again whenever an older run finishes.
+  python3 - "$ES" "$T0" "$B" "$J" <<'WAIT'
+import sys, json, time, datetime, urllib.request, subprocess
+ES, t0, B, J = sys.argv[1], int(sys.argv[2]) / 1000.0, sys.argv[3], sys.argv[4]
+def newest():
     r = urllib.request.Request(f"{ES}/_search?size=1", headers={"Content-Type": "application/json"},
         data=json.dumps({"query": {"term": {"_type": "tutordaily"}}, "sort": [{"computedat": "desc"}]}).encode())
     hits = json.load(urllib.request.urlopen(r))["hits"]["hits"]
-    if hits and datetime.datetime.fromisoformat(hits[0]["_source"]["computedat"].replace("Z", "+00:00")).timestamp() >= t0 - 2:
+    return datetime.datetime.fromisoformat(hits[0]["_source"]["computedat"].replace("Z", "+00:00")).timestamp() if hits else 0
+deadline, seen = time.time() + 300, newest()
+while time.time() < deadline:
+    daily = newest()
+    if daily >= t0:
         break
+    if daily > seen:  # an older run just ended without our data
+        subprocess.run(["curl", "-sf", "-b", J, "-X", "POST", f"{B}/services/testu/analytics/recompute.json", "-o", "/dev/null"])
+        seen = daily
     time.sleep(3)
 else:
-    raise SystemExit("recompute did not produce a fresh tutordaily within 240 s")
+    raise SystemExit("recompute did not finish a run started after the trigger within 300 s")
 WAIT
 }
 recompute
