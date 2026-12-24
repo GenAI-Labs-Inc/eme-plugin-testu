@@ -26,8 +26,7 @@ ES = os.environ.get("ES", "http://localhost:9200/site_catalog")
 for _u in (BASE, ES):
     if urlparse(_u).hostname not in ("localhost", "127.0.0.1"):
         sys.exit(f"refusing non-local host: {_u}")
-USER = os.environ.get("EME_USER", "admin")
-PASSWORD = os.environ.get("EME_PASSWORD", "admin")
+ADMIN = os.environ.get("DEMO_ADMIN", "admin.check@testu.local")   # a local administrator; signs in with a code
 ES_ROOT, ES_INDEX = ES.rsplit("/", 1)
 random.seed(7)
 
@@ -65,9 +64,24 @@ def must(what, result):
 
 
 def login():
-    body = must("login", form(f"{BASE}/services/authentication/login.json", id=USER, password=PASSWORD))
-    if json.loads(body)["response"]["status"] != "ok":
-        sys.exit(f"login failed: {body!r}")
+    """Code sign-in (no passwords upstream), as tools/eme_login.sh: the code is read from the local index. Retries: other
+    scripts may burn the same admin's code."""
+    for attempt in range(5):
+        must("sendusercode", form(f"{BASE}/services/authentication/sendusercode.json", email=ADMIN))
+        call(f"{ES_ROOT}/_refresh", b"")
+        q = json.dumps({"size": 1, "sort": [{"date": "desc"}], "query": {"match_phrase": {"email": ADMIN}}}).encode()
+        status, raw = call(f"{ES_ROOT}/_all/templogincode/_search", q)
+        hits = json.loads(raw)["hits"]["hits"] if status // 100 == 2 else []
+        if hits:
+            body = call(f"{BASE}/services/authentication/login.json",
+                        json.dumps({"id": ADMIN, "templogincode": hits[0]["_source"]["securitycode"]}).encode())[1]
+            try:
+                if json.loads(body)["response"]["status"] == "ok":
+                    return
+            except (ValueError, KeyError):
+                pass
+        time.sleep(2 + attempt * 2)
+    sys.exit(f"code sign-in failed for {ADMIN}")
 
 
 def read_users():
@@ -108,7 +122,6 @@ MANAGED_TEAM = "demoops"
 MANAGER_N = 9  # demo.09 runs Operaciones Pisco, so the manager view has something to show
 # createuser.groovy gives every user a random secret (ruling R8), so nobody could actually sign in as the
 # manager. Local demo only: give that one account a known password, exactly as tools/check_analytics.sh does.
-MANAGER_PASSWORD = "Demopass123"
 
 NAMES = [
     ("Ana", "Quispe"), ("Luis", "Mamani"), ("Rosa", "Huamán"), ("Carlos", "Ticona"),
@@ -271,9 +284,8 @@ def ensure_people():
             created += 1
             continue
         if not existing[uid]["enabled"]:   # a previous --wipe disabled it; bring it back
-            must(f"usersave enabled {uid}",
-                 form(f"{BASE}/services/authentication/usersave.json", username=uid,
-                      field="enabled", enabledvalue="true"))
+            must(f"setenabled {uid}",
+                 form(f"{BASE}/services/testu/personas/setenabled.json", userid=uid, enabled="true"))
             reenabled += 1
         must(f"setteam {uid} -> {team}",
              form(f"{BASE}/services/testu/personas/setteam.json", userid=uid, team=team))
@@ -283,11 +295,8 @@ def ensure_people():
         must(f"saveteam {t['id']} (manager)",
              form(f"{BASE}/services/testu/personas/saveteam.json",
                   manager=(email(MANAGER_N) if t["id"] == MANAGED_TEAM else ""), **t))
-    must(f"usersave password {email(MANAGER_N)}",
-         form(f"{BASE}/services/authentication/usersave.json", username=email(MANAGER_N),
-              field="password", passwordvalue=MANAGER_PASSWORD))
     print(f"people: 3 teams, 24 users ({created} created, {reenabled} re-enabled), "
-          f"manager {email(MANAGER_N)} / {MANAGER_PASSWORD} of {MANAGED_TEAM}")
+          f"manager {email(MANAGER_N)} of {MANAGED_TEAM} (signs in with a code)")
 
 
 def read_content():
