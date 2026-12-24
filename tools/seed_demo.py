@@ -7,6 +7,9 @@ question conversations, topic reviews (Reseñas), reports, corrections and notif
     python3 tools/seed_demo.py                 seed (idempotent: same ids every run)
     python3 tools/seed_demo.py --wipe          remove everything it created
     python3 tools/seed_demo.py --days 84 --people 91 --no-recompute
+    python3 tools/seed_demo.py --twin diego@testu.co   the showcase's rows go to that real account instead (moved to
+                                                       its team, ids prefixed demo-twin- so --wipe removes them;
+                                                       the account itself is never created, renamed or deleted)
 
 Showcase learner: demo.01@testu.local (supervisor de mina, San Rafael): a streak, badges, DDHH certified, Ciberseguridad
 evaluation available, recent IRIS chats and colleagues' replies. Sign in with a code: sendusercode.json, then read
@@ -59,6 +62,7 @@ def arg(name, default):
     return int(ARGS[ARGS.index(name) + 1]) if name in ARGS else default
 
 
+TWIN = ARGS[ARGS.index("--twin") + 1] if "--twin" in ARGS else None   # a real account that takes over the showcase's rows
 DAYS = arg("--days", 84)
 PEOPLE = arg("--people", 91)
 random.seed(2026)
@@ -1101,6 +1105,39 @@ def build(topics, tutorials, by_topic, questions, cluster):
     return R.lines
 
 
+def twin(lines, target):
+    """Moves every showcase row to `target` (a real account): user fields retargeted, ids that carry the showcase's
+    email re-keyed under demo-twin- (so --wipe finds them), references to those ids rewritten. The target joins the
+    showcase's team and job profile; its onboarding row and avatar are left alone."""
+    me = email(SHOWCASE)
+    renamed = {}
+    out = []
+    for a, src in lines:
+        rid = a.get("index", {}).get("_id", "")
+        if src is None or (src.get("user") != me and me not in rid):
+            out.append((a, src))
+            continue
+        if a["index"]["_type"] == "learneronboarding":
+            continue
+        new = rid if rid.startswith("demo-") else "demo-twin-" + rid.replace(me, target)
+        renamed[rid] = new
+        src = dict(src, user=target if src.get("user") == me else src.get("user"), id=new)
+        out.append(({"index": dict(a["index"], _id=new)}, src))
+    first = next((u.get("firstName") for u in read_users() if u["id"] == target), None) or target.split("@")[0].title()
+    for a, src in out:
+        if src and src.get("learningsession") in renamed:
+            src["learningsession"] = renamed[src["learningsession"]]
+        for f in ("message", "messageplain", "text"):   # teammates address the showcase by name
+            if src and isinstance(src.get(f), str):
+                src[f] = src[f].replace(name_of(SHOWCASE)[0], first)
+    profiles = {p["name"]: p["id"] for p in read_profiles()["profiles"]}
+    must("setteam twin", form(f"{BASE}/services/testu/personas/setteam.json", userid=target, team=team_of(SHOWCASE)))
+    must("setprofiles twin", form(f"{BASE}/services/testu/personas/setprofiles.json", user=target,
+                                  primary=profiles[PERSON[SHOWCASE - 1]["title"]], extras="[]"))
+    print(f"twin: {len(renamed)} showcase rows moved to {target} ({team_of(SHOWCASE)})")
+    return out
+
+
 # ---------------------------------------------------------------- recompute + report
 def recompute_and_report(seeding=True):
     must("recompute", call(f"{BASE}/services/testu/analytics/recompute.json", b""))
@@ -1135,7 +1172,10 @@ else:
     drop_demo_rows()   # a re-seed first drops the previous run's rows: their ids follow the random stream
     ensure_people()
     content = read_content()
-    es_bulk(build(*content, cluster_name()))
+    lines = build(*content, cluster_name())
+    if TWIN:
+        lines = twin(lines, TWIN)
+    es_bulk(lines)
     if NO_RECOMPUTE:
         print("rows indexed; skipping recompute (--no-recompute)")
     else:
