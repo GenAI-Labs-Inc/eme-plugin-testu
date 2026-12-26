@@ -2,6 +2,7 @@ import org.openedit.Data
 import org.entermediadb.asset.util.Row
 import org.entermediadb.asset.importer.BaseImporter
 import groovy.json.JsonOutput
+import org.openedit.data.PropertyDetail
 // ponytail: model.importer.BaseImporter / org.openedit.entermedia.util.Row (the brief's primary imports,
 // copied from plugins/mediadb/html/services/settings/users/import/scripts/ImportCsvFile.groovy) do not
 // resolve on this server's Groovy classpath at runtime ("unable to resolve class"); using the brief's own
@@ -12,11 +13,24 @@ import groovy.json.JsonOutput
 // personas_manage write (same permission as setprofiles.json), so a row carrying either column fails with
 // profiles_need_manage unless the actor has it. Applied assignments are audited as jobprofile.assign,
 // same action and before/after shape as TestUProfileModule.setProfiles, after the import commits.
+// The optional `role` column (users|manager|training|orgadmin, or its label: Colaborador, Manager,
+// Training, Admin de organización) is the userprofile settingsrole, same rules as createUser:
+// blank = users; training/orgadmin need personas_manage. It is not a user field, so it is kept out of
+// the user record and written to userprofile after the import commits.
 class UsersImporter extends BaseImporter {
-  static final ALLOWED = ["id", "email", "firstName", "lastName", "team", "primaryjobrole", "jobrole", "internal"] as Set
+  static final ALLOWED = ["id", "email", "firstName", "lastName", "team", "primaryjobrole", "jobrole", "internal", "role"] as Set
+  static final ROLES = ["users": "users", "colaborador": "users", "learner": "users", "manager": "manager",
+    "training": "training", "training / l&d": "training", "l&d": "training",
+    "orgadmin": "orgadmin", "admin de organizacion": "orgadmin", "admin de organización": "orgadmin", "org admin": "orgadmin"]
   int count = 0
   boolean canmanage = false
   List assigned = []
+  Map userroles = [:]
+  // BaseImporter maps every header to a user field and creates the field when missing; `role` must not
+  // become a user field, so its cell lands on email, which addProperties overwrites right after.
+  protected PropertyDetail getDetailByColLabel(String inHeader) {
+    return super.getDetailByColLabel(inHeader == "role" ? "email" : inHeader)
+  }
   protected void addProperties(Row inRow, Data inData) {
     List names = inRow.getHeader().getHeaderNames()
     for (int i = 0; i < names.size(); i++) {
@@ -46,6 +60,10 @@ class UsersImporter extends BaseImporter {
     List roles = []
     for (String part : ((inRow.get("jobrole") ?: "") as String).split(/\s*[|,]\s*/)) { def r = resolve(part); if (r && !(r in roles)) roles << r }
     if (primary && !(primary in roles)) roles.add(0, primary)
+    String rolecell = ((inRow.get("role") ?: "") as String).trim().toLowerCase()
+    String role = rolecell ? ROLES[rolecell] : "users"
+    if (role == null) throw new IllegalArgumentException("unknown role: " + rolecell)
+    if ((role == "training" || role == "orgadmin") && !canmanage) throw new IllegalArgumentException("role requires personas_manage")
     super.addProperties(inRow, inData)
     inData.setValue("email", email)
     inData.setValue("enabled", "true")
@@ -58,6 +76,7 @@ class UsersImporter extends BaseImporter {
     inData.setValue("primaryjobrole", primary)
     inData.setValue("jobrole", roles ? roles : null)
     if (primary || roles) assigned << [id: inData.getId(), primary: primary, jobroles: roles]
+    userroles[inData.getId()] = role
     count++
   }
 }
@@ -73,6 +92,17 @@ try {
   imp.importData()
   // After the commit: importData() saves nothing when any row throws, so an audit row never outlives a failed import.
   def profilemodule = moduleManager.getBean("TestUProfileModule")
+  // Role as createUser stores it: userprofile.settingsrole, keyed by the user id.
+  def profiles = imp.getMediaArchive().getSearcher("userprofile")
+  imp.userroles.each { String uid, String role ->
+    Data p = (Data) profiles.searchById(uid) ?: profiles.createNewData()
+    p.setId(uid)
+    p.setValue("userid", uid)
+    p.setValue("settingsrole", role)
+    profiles.saveData(p, context.getUser())
+    if (imp.getMediaArchive().getUserProfileManager() != null) imp.getMediaArchive().getUserProfileManager().clearProfile(imp.getMediaArchive().getCatalogId(), uid)
+    profilemodule.audit(context, imp.getMediaArchive(), "user.role", "user", uid, null, [role: role])
+  }
   for (a in imp.assigned) {
     profilemodule.audit(context, imp.getMediaArchive(), "jobprofile.assign", "user", a.id,
       [primaryjobrole: null, jobroles: []], [primaryjobrole: a.primary, jobroles: a.jobroles])
